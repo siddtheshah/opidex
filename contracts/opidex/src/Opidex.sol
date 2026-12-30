@@ -16,6 +16,13 @@ contract Opidex is EIP712 {
         OnChainPayment
     }
 
+    /// @notice How the attestor checked that a claimant controls an email address.
+    enum EmailProofType {
+        None,
+        MockMailbox,
+        SignedMessage
+    }
+
     /// @notice The normalized record that every payment source produces.
     struct Payment {
         bytes32 paymentKey;
@@ -53,10 +60,47 @@ contract Opidex is EIP712 {
         bytes32 contentHash;
     }
 
+    /// @notice Proof of controlling an email address, issued by the attestor for one claim.
+    struct EmailClaim {
+        bytes32 emailId;
+        bytes32 commitment;
+        uint64 claimNumber;
+        EmailProofType proofType;
+        uint64 expiresAt;
+    }
+
+    struct EmailLink {
+        bytes32 commitment;
+        uint64 claimNumber;
+        uint64 expiresAt;
+        EmailProofType proofType;
+        address publicOwner;
+    }
+
+    /// @notice An email profile as returned by the view functions.
+    /// @dev `commitment`, `linkExpiresAt`, `proofType` and `publicOwner` are zero while the profile is unclaimed.
+    struct EmailProfile {
+        bytes32 id;
+        uint64 openedAt;
+        uint64 reviewCount;
+        uint64 claimCount;
+        bytes32 commitment;
+        uint64 linkExpiresAt;
+        EmailProofType proofType;
+        address publicOwner;
+    }
+
     bytes32 private constant PAYMENT_TYPEHASH = keccak256(
         "Payment(bytes32 paymentKey,bytes32 entityId,address reviewer,uint128 amount,bytes3 currency,uint64 paidAt,uint8 proofType,uint64 expiresAt)"
     );
     bytes32 private constant ENTITY_TYPEHASH = keccak256("EntityProfile(bytes32 entityId,string name)");
+    bytes32 private constant EMAIL_PROFILE_TYPEHASH = keccak256("EmailProfile(bytes32 emailId)");
+    bytes32 private constant EMAIL_CLAIM_TYPEHASH = keccak256(
+        "EmailClaim(bytes32 emailId,bytes32 commitment,uint64 claimNumber,uint8 proofType,uint64 expiresAt)"
+    );
+
+    /// @notice How long a claimed email stays linked before its owner must prove control again.
+    uint64 public constant EMAIL_LINK_LIFETIME = 365 days;
 
     address public immutable attestor;
 
@@ -69,6 +113,8 @@ contract Opidex is EIP712 {
     mapping(bytes32 entityId => Profile) private _profiles;
     bytes32[] private _entityIds;
     mapping(bytes32 entityId => Review[]) private _reviews;
+    bytes32[] private _emailIds;
+    mapping(bytes32 emailId => EmailLink) private _emailLinks;
 
     event AccountRegistered(address indexed account, string handle);
     event EntityOpened(bytes32 indexed entityId, string name);
@@ -79,6 +125,10 @@ contract Opidex is EIP712 {
         bytes32 arweaveTxId,
         bytes32 contentHash
     );
+    event EmailProfileOpened(bytes32 indexed emailId);
+    event EmailClaimed(bytes32 indexed emailId, bytes32 commitment, uint64 claimNumber, uint64 expiresAt);
+    event EmailReleased(bytes32 indexed emailId, uint64 claimNumber);
+    event EmailLinkPublished(bytes32 indexed emailId, address indexed owner);
 
     error InvalidAttestor();
     error InvalidHandle();
@@ -94,6 +144,12 @@ contract Opidex is EIP712 {
     error AttestationExpired();
     error InvalidAttestation();
     error PaymentAlreadyReviewed();
+    error InvalidEmailProfile();
+    error EmailProfileExists();
+    error InvalidEmailClaim();
+    error WrongClaimNumber();
+    error EmailNotClaimed();
+    error WrongEmailOwner();
 
     constructor(address attestor_) EIP712("Opidex", "1") {
         if (attestor_ == address(0)) revert InvalidAttestor();
@@ -167,6 +223,84 @@ contract Opidex is EIP712 {
         emit ReviewSubmitted(payment.entityId, msg.sender, payment.paymentKey, arweaveTxId, contentHash);
     }
 
+    /// @notice Opens an unclaimed profile for an email address its creator may not control.
+    /// @param emailId Keyed hash of the normalized address. The address itself never goes on-chain.
+    /// @dev Anyone may send this, so a relay can keep the creator's account out of the transaction.
+    function openEmailProfile(bytes32 emailId, bytes calldata signature) external {
+        if (_profiles[emailId].openedAt != 0) revert EmailProfileExists();
+        _requireAttested(keccak256(abi.encode(EMAIL_PROFILE_TYPEHASH, emailId)), signature);
+        _openEmailProfile(emailId);
+    }
+
+    /// @notice Links an email profile to a hidden account, opening the profile if needed.
+    /// @dev The commitment is keccak256(emailId, keccak256(account, salt)). Anyone may send this. A new proof
+    ///      of control replaces the current link, so whoever controls the address can always end an old claim.
+    function claimEmail(EmailClaim calldata claim, bytes calldata signature) external {
+        if (block.timestamp > claim.expiresAt) revert AttestationExpired();
+        if (claim.commitment == bytes32(0) || claim.proofType == EmailProofType.None) revert InvalidEmailClaim();
+        EmailLink storage link = _emailLinks[claim.emailId];
+        if (claim.claimNumber != link.claimNumber + 1) revert WrongClaimNumber();
+        // Every field is a static type, so encoding the struct matches the EIP-712 field encoding.
+        _requireAttested(keccak256(abi.encode(EMAIL_CLAIM_TYPEHASH, claim)), signature);
+
+        if (_profiles[claim.emailId].openedAt == 0) _openEmailProfile(claim.emailId);
+        uint64 expiresAt = uint64(block.timestamp) + EMAIL_LINK_LIFETIME;
+        _emailLinks[claim.emailId] = EmailLink({
+            commitment: claim.commitment,
+            claimNumber: claim.claimNumber,
+            expiresAt: expiresAt,
+            proofType: claim.proofType,
+            publicOwner: address(0)
+        });
+        emit EmailClaimed(claim.emailId, claim.commitment, claim.claimNumber, expiresAt);
+    }
+
+    /// @notice Ends a link. The profile becomes unclaimed again and keeps its reviews.
+    /// @param ownerHash keccak256(account, salt). It proves ownership without showing the account, so a relay can send it.
+    function releaseEmail(bytes32 emailId, bytes32 ownerHash) external {
+        EmailLink storage link = _activeLink(emailId);
+        if (_commitment(emailId, ownerHash) != link.commitment) revert WrongEmailOwner();
+        uint64 claimNumber = link.claimNumber;
+        // The number is kept, so an attestation from before the release cannot be used again.
+        _emailLinks[emailId] = EmailLink(bytes32(0), claimNumber, 0, EmailProofType.None, address(0));
+        emit EmailReleased(emailId, claimNumber);
+    }
+
+    /// @notice Shows that the caller's account owns this email profile, until the link ends. The event stays public forever.
+    function publishEmailLink(bytes32 emailId, bytes32 salt) external {
+        if (bytes(handleOf[msg.sender]).length == 0) revert NotRegistered();
+        EmailLink storage link = _activeLink(emailId);
+        if (_commitment(emailId, keccak256(abi.encode(msg.sender, salt))) != link.commitment) revert WrongEmailOwner();
+        link.publicOwner = msg.sender;
+        emit EmailLinkPublished(emailId, msg.sender);
+    }
+
+    /// @notice Returns an email profile. `openedAt` is zero when no profile exists.
+    function getEmailProfile(bytes32 emailId) public view returns (EmailProfile memory profile) {
+        // Merchant profiles share the same storage, but are not email profiles.
+        if (bytes(_profiles[emailId].name).length != 0) return profile;
+        EmailLink storage link = _emailLinks[emailId];
+        profile.id = emailId;
+        profile.openedAt = _profiles[emailId].openedAt;
+        profile.reviewCount = uint64(_reviews[emailId].length);
+        profile.claimCount = link.claimNumber;
+        if (_isActive(link)) {
+            profile.commitment = link.commitment;
+            profile.linkExpiresAt = link.expiresAt;
+            profile.proofType = link.proofType;
+            profile.publicOwner = link.publicOwner;
+        }
+    }
+
+    /// @notice Lists email profiles in the order they were opened, so owners can find their own links.
+    function listEmailProfiles(uint256 offset, uint256 limit) external view returns (EmailProfile[] memory page) {
+        uint256 size = _pageSize(_emailIds.length, offset, limit);
+        page = new EmailProfile[](size);
+        for (uint256 i = 0; i < size; ++i) {
+            page[i] = getEmailProfile(_emailIds[offset + i]);
+        }
+    }
+
     /// @notice Returns an entity. `openedAt` is zero when no profile exists.
     function getEntity(bytes32 entityId) public view returns (Entity memory) {
         Profile storage profile = _profiles[entityId];
@@ -190,6 +324,26 @@ contract Opidex is EIP712 {
         for (uint256 i = 0; i < size; ++i) {
             page[i] = reviews[offset + i];
         }
+    }
+
+    function _openEmailProfile(bytes32 emailId) private {
+        if (emailId == bytes32(0)) revert InvalidEmailProfile();
+        _profiles[emailId].openedAt = uint64(block.timestamp);
+        _emailIds.push(emailId);
+        emit EmailProfileOpened(emailId);
+    }
+
+    function _activeLink(bytes32 emailId) private view returns (EmailLink storage link) {
+        link = _emailLinks[emailId];
+        if (!_isActive(link)) revert EmailNotClaimed();
+    }
+
+    function _isActive(EmailLink storage link) private view returns (bool) {
+        return link.commitment != bytes32(0) && block.timestamp < link.expiresAt;
+    }
+
+    function _commitment(bytes32 emailId, bytes32 ownerHash) private pure returns (bytes32) {
+        return keccak256(abi.encode(emailId, ownerHash));
     }
 
     function _pageSize(uint256 total, uint256 offset, uint256 limit) private pure returns (uint256) {

@@ -1,12 +1,17 @@
+import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
 import { createServer, type AddressInfo } from 'node:net'
 import {
   ArweaveStore,
   AttestorService,
+  ChainRelay,
   createAttestorServer,
+  EmailProfileService,
+  MockMailboxVerifier,
   MockPaymentSource,
   type Merchant,
+  type MockMailbox,
   type SourceTransaction,
 } from '@opidex/attestor'
 import { compileOpidex } from '@opidex/contracts/compile'
@@ -16,12 +21,14 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { startAnvil, startArlocal, type RunningNode } from './processes.ts'
 
 const FIXTURES = new URL('../../fixtures/localnet/transactions.json', import.meta.url)
+const MAILBOXES = new URL('../../fixtures/localnet/mailboxes.json', import.meta.url)
 
 export interface Localnet {
   deployment: Deployment
   attestorUrl: string
   client: OpidexClient
   transactions: SourceTransaction[]
+  mailboxes: MockMailbox[]
   stop(): Promise<void>
 }
 
@@ -57,8 +64,11 @@ export async function startLocalnet(options: LocalnetOptions): Promise<Localnet>
 
     const publicClient = createPublicClient({ transport: http(anvil.url), pollingInterval: 100 })
     const wallet = createWalletClient({ transport: http(anvil.url) })
-    const [deployer] = await wallet.getAddresses()
-    if (!deployer) throw new Error('anvil returned no funded accounts')
+    const addresses = await wallet.getAddresses()
+    const deployer = addresses[0]
+    // Separate from the deployer and the accounts that the web app offers.
+    const relayAccount = addresses[9]
+    if (!deployer || !relayAccount) throw new Error('anvil returned too few funded accounts')
 
     const signer = privateKeyToAccount(generatePrivateKey())
     const { abi, bytecode } = compileOpidex()
@@ -84,7 +94,17 @@ export async function startLocalnet(options: LocalnetOptions): Promise<Localnet>
       source,
       store: await ArweaveStore.forArlocal(arlocal.url),
     })
-    const server = createAttestorServer(service, deployment).listen(options.attestorPort, '127.0.0.1')
+    const mailboxes = JSON.parse(await readFile(MAILBOXES, 'utf8')) as MockMailbox[]
+    const emails = new EmailProfileService({
+      signer,
+      chainId: deployment.chainId,
+      contract: contractAddress,
+      // Like the attestor key, this lasts only as long as the local chain it belongs to.
+      hashKey: randomBytes(32),
+      verifier: new MockMailboxVerifier(mailboxes),
+      relay: new ChainRelay(anvil.url, contractAddress, relayAccount),
+    })
+    const server = createAttestorServer(service, emails, deployment).listen(options.attestorPort, '127.0.0.1')
     await once(server, 'listening')
     running.push({
       stop: async () => {
@@ -99,7 +119,7 @@ export async function startLocalnet(options: LocalnetOptions): Promise<Localnet>
     for (const merchant of merchants.slice(0, 2)) {
       await client.openEntity(deployer, entityIdFor(source.name, merchant.id))
     }
-    return { deployment, attestorUrl, client, transactions, stop }
+    return { deployment, attestorUrl, client, transactions, mailboxes, stop }
   } catch (error) {
     await stop()
     throw error

@@ -41,16 +41,22 @@ Open the URL Vite prints, register a handle, choose **Northwind Movers**, and su
 4. The attestor's relay stores the review text on Arweave. The browser downloads it again and checks the hash.
 5. The customer's account sends the signed payment, the Arweave ID and the hash to the contract. The contract marks the payment as used and adds the review to the profile.
 
+## Email profiles
+
+A profile can also belong to an email address. Anyone can create one for any address, and it stays unclaimed until someone proves that they control the mailbox. An account can claim several emails.
+
+The chain stores a keyed hash instead of the address, and hides which account holds it unless the owner makes that public. Mailboxes are mocked for now. Try `alex@example.com` with the code `mock-alex`, and see [ADR 0008](contracts/opidex/adrs/0008-email-profiles.md) for the design.
+
 ## Workspace
 
 | Package | Path | Purpose |
 | --- | --- | --- |
 | `@opidex/web` | [`apps/web`](apps/web) | React app for accounts, profiles and reviews |
-| `@opidex/attestor` | [`services/attestor`](services/attestor) | Checks payments, signs records and relays text to Arweave |
+| `@opidex/attestor` | [`services/attestor`](services/attestor) | Checks payments and mailboxes, signs records, and relays text to Arweave and email claims to Ethereum |
 | `@opidex/protocol` | [`packages/protocol`](packages/protocol) | Shared types, hashing, review format and client |
 | `@opidex/contracts` | [`contracts/opidex`](contracts/opidex) | Solidity contract and [design decisions](contracts/opidex/adrs/README.md) |
 
-[`scripts/localnet`](scripts/localnet) runs the whole stack and holds the end-to-end checkpoint test. Mocked payments are in [`fixtures/localnet`](fixtures/localnet/transactions.json).
+[`scripts/localnet`](scripts/localnet) runs the whole stack and holds the end-to-end checkpoint test. Mocked payments are in [`fixtures/localnet`](fixtures/localnet/transactions.json), along with the mocked mailboxes.
 
 ## Checks
 

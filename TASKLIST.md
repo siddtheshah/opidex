@@ -82,7 +82,7 @@ Each side of a payment can review the other, even if the other has not joined. F
 - [ ] Set the smallest weekly crowd that hides a review, and warn the user below it.
 - [ ] Add sealed reviews to the contract and client. Test late, duplicate, blank, unreadable and ticketless entries.
 - [ ] Track used tickets by payment and side in the contract. Test that neither side can use up the other's ticket.
-- [ ] Create unclaimed profiles when the first review opens, and let the owner of the address claim them. Test that claiming, unlinking and expiry keep every review.
+- [ ] Create a missing email profile when its first review opens. Creating and claiming one directly already works, see [ADR 0008](contracts/opidex/adrs/0008-email-profiles.md).
 - [ ] Label reviews of unconfirmed parties, and leave them out of totals and rankings until the party accepts the payment.
 
 ## Privacy
@@ -100,7 +100,11 @@ Businesses can publish totals, but a person's spending must never become traceab
 
 ## Entity profiles and volume
 
-- [ ] [Claimed: Claude-Profiles | Deadline: 2026-12-31T00:16:23Z] Let anyone create an unclaimed profile for an email address, and let whoever controls the address claim it. One account can claim several. Use mocked mailboxes on localnet, and record how this fits ADRs 0004 to 0007.
+- [x] [Completed: Claude-Profiles] Let anyone create an unclaimed profile for an email address, and let whoever controls the address claim it. One account can claim several. Use mocked mailboxes on localnet, and record how this fits ADRs 0004 to 0007.
+- [ ] Replace the mocked mailbox with a real proof of control: a signed message that names the claim and comes from the untagged address.
+- [ ] Let an account claim wallets as well as emails, following [ADR 0008](contracts/opidex/adrs/0008-email-profiles.md).
+- [ ] Limit how fast anyone can look up addresses and create email profiles, without recording who asked.
+- [ ] Let a payment name an email address, so complaints can reach email profiles. *Needs: Reviews of customers.*
 - [ ] Let a business claim its profile by connecting Stripe with read-only access. Never charge for it.
 - [ ] Record total card-backed volume and transaction count for official profiles, by currency and period. Show how fresh the figures are.
 - [ ] Show the ratio of reviewed volume to total volume on official profiles. Keep "volume undisclosed" on unofficial ones.

@@ -2,7 +2,7 @@
 
 ## Status
 
-Draft, proposed 2026-12-30. Not ready to accept: see [Blockers](#blockers). It builds on the email links in [ADR 0004](0004-linked-transaction-accounts.md), which is also a draft, and changes two of its rules. [ADR 0006](0006-privacy-and-anonymity.md) sets the privacy rules, and [ADR 0007](0007-transaction-reports.md) defines how a payment is reported.
+Draft, proposed 2026-12-30. Not ready to accept: see [Blockers](#blockers). It builds on the email links in [ADR 0004](0004-linked-transaction-accounts.md), which is also a draft, and changes two of its rules. [ADR 0006](0006-privacy-and-anonymity.md) sets the privacy rules, and [ADR 0007](0007-transaction-reports.md) defines how a payment is reported. [ADR 0008](0008-email-profiles.md) builds unclaimed profiles for email addresses, and lets anyone create one.
 
 ## Context
 

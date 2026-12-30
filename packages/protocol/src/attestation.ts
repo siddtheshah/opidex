@@ -48,6 +48,14 @@ export const attestationTypes = {
     { name: 'entityId', type: 'bytes32' },
     { name: 'name', type: 'string' },
   ],
+  EmailProfile: [{ name: 'emailId', type: 'bytes32' }],
+  EmailClaim: [
+    { name: 'emailId', type: 'bytes32' },
+    { name: 'commitment', type: 'bytes32' },
+    { name: 'claimNumber', type: 'uint64' },
+    { name: 'proofType', type: 'uint8' },
+    { name: 'expiresAt', type: 'uint64' },
+  ],
 } as const
 
 export function attestationDomain(chainId: number, contract: Address) {

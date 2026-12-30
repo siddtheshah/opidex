@@ -5,7 +5,6 @@ import {
   encodeCurrency,
   encodeReviewDocument,
   entityIdFor,
-  isBytes32,
   parseReviewDocument,
   paymentFromJson,
   paymentKeyFor,
@@ -15,10 +14,9 @@ import {
   type Payment,
   type ReviewDocument,
 } from '@opidex/protocol'
-import { getAddress, isAddress, isHex, verifyTypedData, type Address, type Hex, type LocalAccount } from 'viem'
+import { getAddress, isAddress, isHex, verifyTypedData, type Address, type LocalAccount } from 'viem'
+import { ATTESTATION_LIFETIME_SECONDS, requireBytes32, requireObject } from './requests.ts'
 import type { ContentStore, PaymentSource } from './types.ts'
-
-const ATTESTATION_LIFETIME_SECONDS = 15 * 60
 
 export interface AttestorOptions {
   signer: LocalAccount
@@ -134,18 +132,6 @@ export class AttestorService {
     }
     return { arweaveTxId: await this.#store.store(encodeReviewDocument(document)) }
   }
-}
-
-function requireObject(input: unknown): Record<string, unknown> {
-  if (typeof input !== 'object' || input === null) throw new AttestorError('INVALID_REQUEST', 'Expected a JSON object')
-  return input as Record<string, unknown>
-}
-
-function requireBytes32(value: unknown, field: string): Hex {
-  if (!isBytes32(value)) {
-    throw new AttestorError('INVALID_REQUEST', `${field} must be a lowercase 32-byte hex value`)
-  }
-  return value
 }
 
 function parsePayment(value: unknown): Payment {

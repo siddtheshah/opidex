@@ -1,4 +1,5 @@
-import type { ProofType } from '@opidex/protocol'
+import type { EmailProofType, ProofType } from '@opidex/protocol'
+import type { Hex } from 'viem'
 
 export interface Merchant {
   id: string
@@ -27,4 +28,30 @@ export interface PaymentSource {
 export interface ContentStore {
   /** Stores bytes permanently and returns the Arweave transaction ID. */
   store(content: Uint8Array): Promise<string>
+}
+
+/** A way to check that someone controls an email address. The mock is the only one so far; signed messages come next. */
+export interface MailboxVerifier {
+  readonly proofType: EmailProofType
+  /**
+   * `address` is normalized, so evidence for a tagged address must not pass: some providers give "a+b" to another person.
+   * `claim` is the commitment being claimed. Real evidence must name it, so nobody can reuse a proof for their own claim.
+   */
+  verify(address: string, claim: Hex, evidence: unknown): Promise<boolean>
+}
+
+export interface SignedEmailClaim {
+  emailId: Hex
+  commitment: Hex
+  claimNumber: bigint
+  proofType: EmailProofType
+  expiresAt: bigint
+}
+
+/** Sends email profile transactions, so the people behind them do not appear as senders. */
+export interface EmailProfileRelay {
+  /** Succeeds without a transaction if the profile already exists. */
+  open(emailId: Hex, signature: Hex): Promise<void>
+  claim(claim: SignedEmailClaim, signature: Hex): Promise<void>
+  release(emailId: Hex, ownerHash: Hex): Promise<void>
 }

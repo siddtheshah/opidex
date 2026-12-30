@@ -9,8 +9,8 @@ import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { entityIdFor, OpidexClient, ProofType } from '@opidex/protocol'
-import type { Address } from 'viem'
+import { EmailProofType, entityIdFor, OpidexClient, opidexAbi, ProofType } from '@opidex/protocol'
+import { createPublicClient, http, type Address } from 'viem'
 import { startArlocal } from './processes.ts'
 import { freePort, startLocalnet, type Localnet } from './stack.ts'
 
@@ -124,6 +124,95 @@ test('two accounts racing with one payment publish one review, and the loser lea
   assert.equal(failures.length, 1)
   assert.match(String(failures[0]?.reason), /PaymentAlreadyReviewed|already has a review/)
   assert.equal((await client.listReviews(brightline)).length, 1)
+})
+
+test('a stranger creates an email profile, and only the mailbox owner can claim it', async () => {
+  const { client } = localnet
+  const alex = 'alex@example.com'
+  assert.equal((await client.lookUpEmail(alex)).profile, null)
+  const created = await client.createEmailProfile(alex)
+  assert.equal(created.claim, null)
+  assert.equal((await client.createEmailProfile('Alex+shop@example.com')).id, created.id)
+  assert.equal((await client.getEntity(created.id))?.name, '')
+
+  await assert.rejects(client.claimEmail(jordan, alex, 'guess'), { code: 'EMAIL_NOT_VERIFIED' })
+  const claimed = await client.claimEmail(casey, alex, 'mock-alex')
+  assert.equal(claimed.id, created.id)
+  assert.equal(claimed.claim?.proofType, EmailProofType.MockMailbox)
+  assert.equal(claimed.claim?.publicOwner, null)
+  await assert.rejects(client.releaseEmail(jordan, created.id), { code: 'WRONG_EMAIL_OWNER' })
+})
+
+test('one account holds several emails, found again from its wallet alone', async () => {
+  const { client, deployment, attestorUrl } = localnet
+  // This address has no profile yet, so claiming it creates one.
+  const work = await client.claimEmail(casey, 'alex@work.example', 'mock-alex-work')
+  const { emailId: home } = await client.lookUpEmail('alex@example.com')
+  const freshDevice = new OpidexClient(deployment, attestorUrl)
+  assert.deepEqual((await freshDevice.listClaimedEmails(casey)).map(({ id }) => id), [home, work.id])
+  assert.deepEqual(await freshDevice.listClaimedEmails(jordan), [])
+
+  await client.publishEmailLink(casey, work.id)
+  assert.equal((await client.getEmailProfile(work.id))?.claim?.publicOwner?.handle, 'casey')
+  assert.equal((await client.getEmailProfile(home))?.claim?.publicOwner, null)
+})
+
+test('the mailbox decides: a new proof moves an email to another account', async () => {
+  const { client } = localnet
+  const { emailId } = await client.lookUpEmail('alex@example.com')
+  await client.claimEmail(jordan, 'alex@example.com', 'mock-alex')
+  assert.deepEqual((await client.listClaimedEmails(jordan)).map(({ id }) => id), [emailId])
+  await assert.rejects(client.releaseEmail(casey, emailId), { code: 'WRONG_EMAIL_OWNER' })
+  await client.releaseEmail(jordan, emailId)
+  assert.equal((await client.getEmailProfile(emailId))?.claim, null)
+  await assert.rejects(client.releaseEmail(jordan, emailId), { code: 'EMAIL_NOT_CLAIMED' })
+})
+
+test('simultaneous claims of one email leave one owner, and the loser learns why', async () => {
+  const { client } = localnet
+  const results = await Promise.allSettled(
+    [casey, taylor].map((account) => client.claimEmail(account, 'hello@northwind.example', 'mock-northwind')),
+  )
+  const failures = results.filter((result) => result.status === 'rejected')
+  // They can also run one after the other, in which case the second replaces the first.
+  for (const { reason } of failures) assert.match(String(reason), /claimed in the meantime|did not record this claim/)
+  const owners = await Promise.all([casey, taylor].map((account) => client.listClaimedEmails(account)))
+  const { emailId } = await client.lookUpEmail('hello@northwind.example')
+  assert.equal(owners.flat().filter(({ id }) => id === emailId).length, 1)
+})
+
+test('simultaneous requests for different emails all succeed', async () => {
+  const { client } = localnet
+  const created = await Promise.all([1, 2, 3, 4, 5, 6].map((n) => client.createEmailProfile(`person${n}@example.com`)))
+  assert.equal(new Set(created.map(({ id }) => id)).size, 6)
+  const claimed = await Promise.all([
+    client.claimEmail(casey, 'alex@example.com', 'mock-alex'),
+    client.claimEmail(jordan, 'alex@work.example', 'mock-alex-work'),
+    client.claimEmail(taylor, 'hello@northwind.example', 'mock-northwind'),
+  ])
+  assert.ok(claimed.every(({ claim }) => claim))
+  // A refused request must not block the ones after it.
+  const [refused, opened] = await Promise.allSettled([
+    client.releaseEmail(jordan, claimed[0]!.id), client.createEmailProfile('person7@example.com'),
+  ])
+  assert.deepEqual([refused.status, opened.status], ['rejected', 'fulfilled'])
+})
+
+test('relay transactions show neither the people nor the addresses involved', async () => {
+  const { deployment } = localnet
+  const chain = createPublicClient({ transport: http(deployment.rpcUrl) })
+  const claims = await chain.getContractEvents({
+    address: deployment.contract, abi: opidexAbi, eventName: 'EmailClaimed', fromBlock: 0n,
+  })
+  assert.ok(claims.length >= 3)
+  for (const { transactionHash } of claims) {
+    const { from, input } = await chain.getTransaction({ hash: transactionHash })
+    for (const account of [casey, jordan, taylor]) {
+      assert.notEqual(from.toLowerCase(), account.toLowerCase())
+      assert.ok(!input.includes(account.slice(2).toLowerCase()))
+    }
+    assert.ok(!Buffer.from(input.slice(2), 'hex').toString('latin1').includes('example'))
+  }
 })
 
 test('a second gateway on a used port fails without touching the first one', async () => {

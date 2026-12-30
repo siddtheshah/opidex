@@ -48,6 +48,18 @@ To change a port, copy `.env.example` to `.env`. The web app reads the same file
 
 Edit [`fixtures/localnet/transactions.json`](fixtures/localnet/transactions.json) and restart the localnet to add more.
 
+## Mocked mailboxes
+
+Anyone can create a profile for any email address. To claim one, enter the mailbox's access code. It stands in for real proof that you control the address.
+
+| Email address | Access code |
+| --- | --- |
+| `alex@example.com` | `mock-alex` |
+| `alex@work.example` | `mock-alex-work` |
+| `hello@northwind.example` | `mock-northwind` |
+
+Edit [`fixtures/localnet/mailboxes.json`](fixtures/localnet/mailboxes.json) and restart the localnet to add more.
+
 ## Browser tests
 
 ```bash

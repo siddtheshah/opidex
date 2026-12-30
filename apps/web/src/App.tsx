@@ -2,6 +2,7 @@ import { OpidexClient, type EntitySummary } from '@opidex/protocol'
 import { useCallback, useEffect, useState } from 'react'
 import type { Address } from 'viem'
 import { AccountPanel } from './AccountPanel.tsx'
+import { EmailProfiles } from './EmailProfiles.tsx'
 import { EntityProfile } from './EntityProfile.tsx'
 import { complaints, describeError } from './format.ts'
 
@@ -98,20 +99,23 @@ export function App() {
             setBusy={setBusy}
           />
         ) : (
-          <section>
-            <h1>Businesses</h1>
-            <p className="muted">Every review is a complaint backed by a real payment. One payment, one review.</p>
-            <ul className="entities">
-              {entities.map((entity) => (
-                <li key={entity.id}>
-                  <button onClick={() => setSelectedId(entity.id)}>
-                    <strong>{entity.name}</strong>
-                    <span className="muted">{complaints(entity.reviewCount)} · volume undisclosed</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </section>
+          <>
+            <section>
+              <h1>Businesses</h1>
+              <p className="muted">Every review is a complaint backed by a real payment. One payment, one review.</p>
+              <ul className="entities">
+                {entities.map((entity) => (
+                  <li key={entity.id}>
+                    <button onClick={() => setSelectedId(entity.id)}>
+                      <strong>{entity.name}</strong>
+                      <span className="muted">{complaints(entity.reviewCount)} · volume undisclosed</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+            <EmailProfiles key={account.address} client={client} account={account} busy={busy} setBusy={setBusy} />
+          </>
         )}
       </main>
     </>

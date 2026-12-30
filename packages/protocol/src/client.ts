@@ -2,6 +2,9 @@ import {
   createPublicClient,
   createWalletClient,
   http,
+  keccak256,
+  zeroAddress,
+  zeroHash,
   type Address,
   type Hex,
   type PublicClient,
@@ -15,6 +18,13 @@ import {
   type AttestedPayment,
   type ProofType,
 } from './attestation.ts'
+import {
+  emailCommitment,
+  emailLinkSalt,
+  emailLinkSecretMessage,
+  emailOwnerHash,
+  type EmailProofType,
+} from './email.ts'
 import { AttestorError, type AttestorErrorCode } from './errors.ts'
 import { opidexAbi } from './generated/abi.ts'
 import {
@@ -54,6 +64,24 @@ export interface PublishedReview {
   documentError: string | null
 }
 
+/** A profile that belongs to an email address. Only a keyed hash of the address is public. */
+export interface EmailProfile {
+  id: Hex
+  reviewCount: number
+  /** Number of claims so far. It stays when a claim ends. */
+  claimCount: bigint
+  /** Null while nobody holds the profile. */
+  claim: EmailProfileClaim | null
+}
+
+export interface EmailProfileClaim {
+  commitment: Hex
+  expiresAt: number
+  proofType: EmailProofType
+  /** The account behind the claim, if it chose to be public. */
+  publicOwner: { address: Address; handle: string } | null
+}
+
 export interface SubmitReviewInput {
   account: Address
   entityId: Hex
@@ -75,6 +103,7 @@ export class OpidexClient {
   readonly #attestorUrl: string
   readonly #public: PublicClient
   readonly #contentTimeoutMs: number
+  readonly #linkSecrets = new Map<Address, Promise<Hex>>()
 
   constructor(deployment: Deployment, attestorUrl: string, contentTimeoutMs = CONTENT_TIMEOUT_MS) {
     this.deployment = deployment
@@ -228,6 +257,151 @@ export class OpidexClient {
       }),
     )
     return { arweaveTxId }
+  }
+
+  /**
+   * Finds the profile ID for an email address. Only the attestor can compute it, because it holds the hash key.
+   * The address is sent to the attestor and nowhere else.
+   */
+  async lookUpEmail(email: string): Promise<{ emailId: Hex; profile: EmailProfile | null }> {
+    const { emailId } = await this.#post<{ emailId: Hex }>('/v1/emails/lookup', { email })
+    return { emailId, profile: await this.getEmailProfile(emailId) }
+  }
+
+  /** Returns null when no profile has been opened. */
+  async getEmailProfile(emailId: Hex): Promise<EmailProfile | null> {
+    const profile = await this.#public.readContract({
+      ...this.#contract,
+      functionName: 'getEmailProfile',
+      args: [emailId],
+    })
+    return profile.openedAt === 0n ? null : this.#toEmailProfile(profile)
+  }
+
+  async listEmailProfiles(): Promise<EmailProfile[]> {
+    const profiles: EmailProfile[] = []
+    for (;;) {
+      const page = await this.#public.readContract({
+        ...this.#contract,
+        functionName: 'listEmailProfiles',
+        args: [BigInt(profiles.length), BigInt(PAGE_SIZE)],
+      })
+      profiles.push(...(await Promise.all(page.map((profile) => this.#toEmailProfile(profile)))))
+      if (page.length < PAGE_SIZE) return profiles
+    }
+  }
+
+  /** Opens an unclaimed profile through the relay, so nothing public shows who created it. */
+  async createEmailProfile(email: string): Promise<EmailProfile> {
+    const { emailId } = await this.#post<{ emailId: Hex }>('/v1/emails/open', { email })
+    const profile = await this.getEmailProfile(emailId)
+    if (!profile) throw new Error('The relay did not create the profile')
+    return profile
+  }
+
+  /**
+   * Links an email address to an account, which can hold several. The link is hidden: the relay sends it, and
+   * neither the chain nor the attestor sees the account. It replaces any earlier claim on the address.
+   */
+  async claimEmail(account: Address, email: string, evidence: string): Promise<EmailProfile> {
+    if (!(await this.handleOf(account))) throw new Error('Register an account before claiming an email')
+    const { emailId, profile } = await this.lookUpEmail(email)
+    const claimNumber = (profile?.claimCount ?? 0n) + 1n
+    const commitment = emailCommitment(emailId, await this.#ownerHash(account, emailId, claimNumber))
+    await this.#post('/v1/emails/claim', { email, evidence, commitment, claimNumber: claimNumber.toString() })
+    const claimed = await this.getEmailProfile(emailId)
+    if (claimed?.claim?.commitment !== commitment) throw new Error('The relay did not record this claim')
+    return claimed
+  }
+
+  /** Finds an account's claimed emails by recomputing each hidden link, so nothing has to be stored on the device. */
+  async listClaimedEmails(account: Address): Promise<EmailProfile[]> {
+    const claimed: EmailProfile[] = []
+    for (const profile of await this.listEmailProfiles()) {
+      if (!profile.claim) continue
+      const ownerHash = await this.#ownerHash(account, profile.id, profile.claimCount)
+      if (emailCommitment(profile.id, ownerHash) === profile.claim.commitment) claimed.push(profile)
+    }
+    return claimed
+  }
+
+  /** Lists the email profiles that an account has chosen to show under its handle. */
+  async listPublicEmails(owner: Address): Promise<EmailProfile[]> {
+    return (await this.listEmailProfiles()).filter(({ claim }) => claim?.publicOwner?.address === owner)
+  }
+
+  /** Ends the account's claim. The profile and its reviews stay, and it can be claimed again. */
+  async releaseEmail(account: Address, emailId: Hex): Promise<void> {
+    const { claimCount } = await this.#requireEmailProfile(emailId)
+    const ownerHash = await this.#ownerHash(account, emailId, claimCount)
+    await this.#post('/v1/emails/release', { emailId, ownerHash })
+    const released = await this.#requireEmailProfile(emailId)
+    if (released.claimCount === claimCount && released.claim) throw new Error('The relay did not release this email')
+  }
+
+  /** Shows publicly that the account owns this email profile. The record of it is permanent. */
+  async publishEmailLink(account: Address, emailId: Hex): Promise<void> {
+    const { claimCount } = await this.#requireEmailProfile(emailId)
+    const salt = emailLinkSalt(await this.#linkSecret(account), emailId, claimCount)
+    await this.#send(account, () =>
+      this.#public.simulateContract({
+        ...this.#contract,
+        account,
+        functionName: 'publishEmailLink',
+        args: [emailId, salt],
+      }),
+    )
+  }
+
+  async #requireEmailProfile(emailId: Hex): Promise<EmailProfile> {
+    const profile = await this.getEmailProfile(emailId)
+    if (!profile) throw new Error('This email has no profile')
+    return profile
+  }
+
+  async #ownerHash(account: Address, emailId: Hex, claimNumber: bigint): Promise<Hex> {
+    return emailOwnerHash(account, emailLinkSalt(await this.#linkSecret(account), emailId, claimNumber))
+  }
+
+  /** Derived from a wallet signature, so the same wallet recovers its hidden links on any device. */
+  #linkSecret(account: Address): Promise<Hex> {
+    const known = this.#linkSecrets.get(account)
+    if (known) return known
+    const { chainId, contract } = this.deployment
+    const secret = createWalletClient({ account, transport: http(this.deployment.rpcUrl) })
+      .signMessage({ message: emailLinkSecretMessage(chainId, contract) })
+      .then((signature) => keccak256(signature))
+    this.#linkSecrets.set(account, secret)
+    // A rejected signature request must not block the next attempt.
+    secret.catch(() => this.#linkSecrets.delete(account))
+    return secret
+  }
+
+  async #toEmailProfile(profile: {
+    id: Hex
+    reviewCount: bigint
+    claimCount: bigint
+    commitment: Hex
+    linkExpiresAt: bigint
+    proofType: number
+    publicOwner: Address
+  }): Promise<EmailProfile> {
+    const { id, claimCount, commitment, publicOwner } = profile
+    const handle = publicOwner === zeroAddress ? null : await this.handleOf(publicOwner)
+    return {
+      id,
+      reviewCount: Number(profile.reviewCount),
+      claimCount,
+      claim:
+        commitment === zeroHash
+          ? null
+          : {
+              commitment,
+              expiresAt: Number(profile.linkExpiresAt),
+              proofType: profile.proofType as EmailProofType,
+              publicOwner: handle ? { address: publicOwner, handle } : null,
+            },
+    }
   }
 
   async #send(account: Address, simulate: () => Promise<{ request: unknown }>): Promise<void> {
