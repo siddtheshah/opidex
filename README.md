@@ -61,6 +61,8 @@ Open the URL Vite prints, register a handle, choose **Northwind Movers**, and su
 | `npm run typecheck` | All TypeScript |
 | `npm run test:e2e` | The review flow in a browser |
 
+[CI](.github/workflows/ci.yml) runs all of these, plus the production build, on every pull request and on every push to `main` and `next-release`.
+
 ## Contributing
 
 `main` holds the stable version. Development happens on `next-release`, so branch from there and target pull requests at it.

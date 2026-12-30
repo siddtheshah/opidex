@@ -8,7 +8,7 @@ Rules for agents working in `opidex`.
 - **Tasks**: claim one item in [`TASKLIST.md`](TASKLIST.md), then deliver it in two commits.
   1. Claim: change the item to `- [ ] [Claimed: <Agent> | Deadline: <YYYY-MM-DDTHH:MM:SSZ>] ...` and push at once, with no code changes.
   2. Complete: push the work with the item changed to `- [x] [Completed: <Agent>] ...`.
-- **Verification**: `npm test` and `npm run typecheck` must pass before the completion commit. Run `npm run test:e2e` as well when the web app changes. See [`skills/opidex-testing/SKILL.md`](skills/opidex-testing/SKILL.md).
+- **Verification**: `npm test` and `npm run typecheck` must pass before the completion commit. Run `npm run test:e2e` as well when the web app changes. CI repeats all of these, so fix a red run on `next-release` before starting new work. See [`skills/opidex-testing/SKILL.md`](skills/opidex-testing/SKILL.md).
 - **Failures**: never hide an error to make a check pass. Reject invalid input where it enters.
 - **Decisions**: record changes to the trust model, stored data or chain choice as an [ADR](contracts/opidex/adrs/README.md).
 
