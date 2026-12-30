@@ -48,7 +48,7 @@ The entry contains its pointer to the report, encrypted to the deadline. Anyone 
 
 The seller proves that a public pool of M reports contains at least N of its own payments, worth at least V. It does not show which ones. N and V are rounded down.
 
-- **The pool is every report with a deadline in that quarter**, not a list the seller picks. By then, everyone can see how many of the pool's reports were reviewed. A seller choosing its own list could fill it with reviewed payments to make its own record look good. A large pool adds little to the cost of the proof.
+- **How the pool is chosen is not settled.** This draft uses every report with a deadline in that quarter, instead of a list the seller picks. By then, everyone can see how many of the pool's reports were reviewed. A seller choosing its own list could fill it with reviewed payments to make its own record look good. A large pool adds little to the cost of the proof.
 - Each report belongs to one quarter, and a proof can count it only once.
 - The app publishes only when the pool is much larger than N. In a small pool, outsiders could guess which reports belong to the seller.
 - The posting fee in ADR 0006 applies to the published figure.
@@ -86,6 +86,7 @@ For example, a seller with 6 reviews in 300 payments has a rate of 2%. If the po
 
 ## Open questions
 
+- Is the pool the whole quarter, or a list the seller picks under some limits? The project owner has left this for later.
 - Should reports name a trade, so that sellers are compared with similar ones? It would reveal more about each payment.
 - Should reporting also carry a small fee, to protect the pool? It would discourage customers from reporting.
 - Who pays the relay for routine reports?
