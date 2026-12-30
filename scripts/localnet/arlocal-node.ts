@@ -26,4 +26,6 @@ app.listen = (listenPort, onListening) => listen(listenPort, '127.0.0.1', onList
 await gateway.start()
 const server = gateway.getServer() as Server
 if (!server.listening) await once(server, 'listening')
+const address = server.address()
+if (typeof address !== 'object' || address?.address !== '127.0.0.1') throw new Error('arlocal is not limited to loopback')
 console.log(`Listening on 127.0.0.1:${port}`)

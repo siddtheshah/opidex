@@ -44,7 +44,7 @@ To change a port, copy `.env.example` to `.env`. The web app reads the same file
 | `pi_mock_northwind_002` | Northwind Movers | Accepted |
 | `pi_mock_northwind_pending` | Northwind Movers | Refused: payment not completed |
 | `pi_mock_brightline_001` | Brightline Contracting | Accepted |
-| `pi_mock_voltcart_001` | VoltCart Electronics | Accepted from the client library. It has no profile yet, so the web app doesn't list it. |
+| `pi_mock_voltcart_001`, `pi_mock_voltcart_002` | VoltCart Electronics | Accepted from the client library. It has no profile yet, so the web app doesn't list it. |
 
 Edit [`fixtures/localnet/transactions.json`](fixtures/localnet/transactions.json) and restart the localnet to add more.
 

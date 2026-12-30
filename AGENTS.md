@@ -4,11 +4,11 @@ Rules for agents working in `opidex`.
 
 ## Operating rules
 
-- **Branches**: agents share the `next-release` branch. Changes reach `main` only through a reviewed merge. If your session assigns you a different branch, use that one.
+- **Branches**: `next-release` is the primary development branch, and agents share it. `main` is the default branch and holds the stable version. Changes reach it only through a reviewed merge from `next-release`. If your session assigns you a different branch, use that one.
 - **Tasks**: claim one item in [`TASKLIST.md`](TASKLIST.md), then deliver it in two commits.
   1. Claim: change the item to `- [ ] [Claimed: <Agent> | Deadline: <YYYY-MM-DDTHH:MM:SSZ>] ...` and push at once, with no code changes.
   2. Complete: push the work with the item changed to `- [x] [Completed: <Agent>] ...`.
-- **Verification**: `npm test` and `npm run typecheck` must pass before the completion commit. Run `npm run test:e2e` as well when the web app changes. See [`skills/opidex-testing/SKILL.md`](skills/opidex-testing/SKILL.md).
+- **Verification**: `npm test` and `npm run typecheck` must pass before the completion commit. Run `npm run test:e2e` as well when the web app changes. CI repeats all of these, so fix a red run on `next-release` before starting new work. See [`skills/opidex-testing/SKILL.md`](skills/opidex-testing/SKILL.md).
 - **Failures**: never hide an error to make a check pass. Reject invalid input where it enters.
 - **Decisions**: record changes to the trust model, stored data or chain choice as an [ADR](contracts/opidex/adrs/README.md).
 

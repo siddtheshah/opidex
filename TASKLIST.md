@@ -10,6 +10,9 @@ These need a human answer. Tasks that depend on one name it.
 - [ ] **Refunds**: may a refunded customer still post a review, and is the refund shown?
 - [ ] **Production network**: Ethereum mainnet or an L2 such as Base.
 - [ ] **Seller replies**: may a business answer a review, and where is the answer stored?
+- [ ] **Signing keys**: who approves changes to the list of email signing keys, and with how much notice? See [ADR 0004](contracts/opidex/adrs/0004-linked-transaction-accounts.md).
+- [ ] **Reviews of customers**: may a business review a private person, and who can see it? See [ADR 0005](contracts/opidex/adrs/0005-symmetric-review-tickets.md).
+- [ ] **Posting fees**: what does it cost to publish volume, and is it the same for card and on-chain payments? See [ADR 0006](contracts/opidex/adrs/0006-privacy-and-anonymity.md).
 
 ## Localnet proof of concept
 
@@ -26,8 +29,9 @@ These need a human answer. Tasks that depend on one name it.
 
 ## Repository
 
-- [ ] Create the `next-release` branch and protect `main`.
-- [ ] Add CI that checks out submodules and runs `npm test`, `npm run typecheck`, `npm run build` and `npm run test:e2e`.
+- [x] [Completed: Claude-Bootstrap] Create `next-release` as the primary development branch. `main` stays the default and holds stable releases.
+- [ ] Protect `main` so that it changes only through reviewed merges from `next-release`.
+- [x] [Completed: Claude-CI] Add CI that checks out submodules and runs `npm test`, `npm run typecheck`, `npm run build` and `npm run test:e2e`.
 - [ ] Replace or isolate arlocal. Its last release was in 2024 and its old dependencies cause most `npm audit` findings.
 
 ## Payment proof
@@ -40,7 +44,59 @@ The biggest unknown is whether a Stripe receipt proves the merchant, amount and 
 - [ ] Handle receipts sent from a merchant's own domain, or not sent at all. Label weaker proof separately.
 - [ ] Apply the refund decision, including payments refunded after a review is posted. *Needs: Refunds.*
 - [ ] Prototype checking receipts in a zero-knowledge proof, to remove the trusted attestor.
-- [ ] Add on-chain payments as a source, with a burned fee to make fake volume expensive. Label them separately from card payments.
+- [ ] Add on-chain payments as a source. Label them separately from card payments.
+
+## Email links and review tickets
+
+An email address connects an Opidex account to its payments, without a trusted server. Follow the draft [ADR 0004](contracts/opidex/adrs/0004-linked-transaction-accounts.md). Clear its blockers before building the contract.
+
+- [ ] Using the real receipt from the section above, check whether a resent copy can be told apart, and whether the signature covers the payment ID and a tagged recipient address.
+- [ ] Decide how a merchant's ticket and a receipt for the same payment count once, without letting a merchant use up its customer's ticket.
+- [ ] Prototype the email link proof in a browser. Measure proving time, and test whether providers sign messages that users send to themselves.
+- [ ] Build the registry of email signing keys, with several signers and a public delay. *Needs: Signing keys.*
+- [ ] Add email links to the contract, with expiry, renewal and unlinking from either side. Settle account recovery and the contract upgrade approach first.
+- [ ] Let customers claim tickets from receipts, following the tag in the address. Test missing, wrong and removed tags.
+- [ ] Let a cooperating merchant issue a ticket from its own account.
+- [ ] Add an optional relay that creates link proofs from incoming email.
+- [ ] Link on-chain wallets to an Opidex account with a signature from each.
+- [ ] Show on each review which kind of proof it used.
+
+## Transaction reports
+
+Tickets, reviews and volume all start from one encrypted report of a payment. Follow the draft [ADR 0007](contracts/opidex/adrs/0007-transaction-reports.md). Clear its blockers before building the contract.
+
+- [ ] Using both sides' evidence for one real Stripe payment, check whether each side can get the same payment ID.
+- [ ] Prototype an encrypted report that both parties can read and outsiders cannot. Cover on-chain payments, where the transaction ID and addresses are public.
+- [ ] Test that the other party cannot tell from the ticket mark whether a review was posted.
+- [ ] Report every provable payment automatically from both the seller's software and the customer's app.
+- [ ] Show a seller's complaint rate beside the rate of the whole quarter's pool. Test small and polluted pools.
+
+## Tickets for both sides
+
+Each side of a payment can review the other, even if the other has not joined. Follow the draft [ADR 0005](contracts/opidex/adrs/0005-symmetric-review-tickets.md). Clear its blockers before building the contract. *All need: Reviews of customers.*
+
+- [ ] Using a real Stripe payment, record what the receipt proves about the business, and which signed evidence the seller holds that names the customer and the same payment ID.
+- [ ] Prototype the shared-key email hash. Check that the operators never see the address and that the result can be verified inside the email proof.
+- [ ] Prototype placeholders and sealed entries. Check that nobody can connect the two before the deadline, and that anyone can open an entry after it.
+- [ ] Send blank entries for unused placeholders. Measure the gas cost per payment.
+- [ ] Set the smallest weekly crowd that hides a review, and warn the user below it.
+- [ ] Add sealed reviews to the contract and client. Test late, duplicate, blank, unreadable and ticketless entries.
+- [ ] Track used tickets by payment and side in the contract. Test that neither side can use up the other's ticket.
+- [ ] Create unclaimed profiles when the first review opens, and let the owner of the address claim them. Test that claiming, unlinking and expiry keep every review.
+- [ ] Label reviews of unconfirmed parties, and leave them out of totals and rankings until the party accepts the payment.
+
+## Privacy
+
+Businesses can publish totals, but a person's spending must never become traceable. Follow the draft [ADR 0006](contracts/opidex/adrs/0006-privacy-and-anonymity.md). Clear its blockers before building the contract.
+
+- [ ] Prototype private volume totals. Prove at least N payments and V volume from a quarter's pool of reports, and test that no payment counts twice. ADR 0006 assumes an ordinary computer can do this.
+- [ ] Prototype hidden links from an account to an email address or wallet, with one account per address.
+- [ ] Choose the minimum payments, minimum customers and rounding for published totals. Test them against someone who knows some of the payments.
+- [ ] Limit opened reviews to the details ADR 0006 allows. Test that outsiders cannot recover the payment ID, exact amount, exact date, email address or author, including from volume totals.
+- [ ] Add author codes, and test that one author's reviews of different profiles cannot be connected.
+- [ ] Replace the handle in checkout tags with a different code for each seller.
+- [ ] Charge a burned fee for publishing volume, and leave out refunded payments. Work out what it costs to fake a given complaint rate. *Needs: Posting fees.*
+- [ ] Back up payment proofs with encryption that only the user can open.
 
 ## Entity profiles and volume
 
@@ -62,7 +118,7 @@ The biggest unknown is whether a Stripe receipt proves the merchant, amount and 
 - [ ] Support browser wallets such as MetaMask. Check the network and handle rejected requests and account changes.
 - [ ] Add sign-up for people without crypto, using a passkey or embedded wallet and sponsored gas. Limit sponsorship to verified payments.
 - [ ] Decide on account recovery and whether a reviewer can use a fresh address per review.
-- [ ] Warn reviewers before publishing that the seller may recognize them from the amount and date. Consider storing rounded values.
+- [ ] Tell reviewers before publishing that the other party will probably recognize them. Hiding the author from that party is not a goal.
 
 ## Review content
 

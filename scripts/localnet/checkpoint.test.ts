@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
 import { entityIdFor, OpidexClient, ProofType } from '@opidex/protocol'
 import type { Address } from 'viem'
 import { startArlocal } from './processes.ts'
@@ -78,12 +79,15 @@ test('unknown, pending and mismatched transactions are refused', async () => {
   await assert.rejects(submit('pi_mock_voltcart_001'), { code: 'ENTITY_MISMATCH' })
 })
 
-test('the first review of a business opens its profile', async () => {
+test('two simultaneous first reviews of a business both succeed and open one profile', async () => {
   const { client } = localnet
   assert.equal(await client.getEntity(voltcart), null)
-  await client.submitReview({ account: jordan, entityId: voltcart, transactionId: 'pi_mock_voltcart_001', ...complaint })
+  await Promise.all([
+    client.submitReview({ account: jordan, entityId: voltcart, transactionId: 'pi_mock_voltcart_001', ...complaint }),
+    client.submitReview({ account: casey, entityId: voltcart, transactionId: 'pi_mock_voltcart_002', ...complaint }),
+  ])
   const entity = await client.getEntity(voltcart)
-  assert.deepEqual([entity?.name, entity?.reviewCount], ['VoltCart Electronics', 1])
+  assert.deepEqual([entity?.name, entity?.reviewCount], ['VoltCart Electronics', 2])
   assert.equal((await client.listEntities()).length, 3)
 })
 
@@ -131,7 +135,7 @@ test('a second gateway on a used port fails without touching the first one', asy
 
 test('stopping setup while it is still starting leaves no node behind', async () => {
   const [rpc, arweave, attestor] = [await freePort(), await freePort(), await freePort()]
-  const setup = spawn(process.execPath, [new URL('./setup.ts', import.meta.url).pathname], {
+  const setup = spawn(process.execPath, [fileURLToPath(new URL('./setup.ts', import.meta.url))], {
     env: { ...process.env, OPIDEX_RPC_PORT: `${rpc}`, OPIDEX_ARWEAVE_PORT: `${arweave}`, OPIDEX_ATTESTOR_PORT: `${attestor}` },
     stdio: 'ignore',
   })

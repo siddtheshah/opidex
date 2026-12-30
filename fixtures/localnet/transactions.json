@@ -44,6 +44,14 @@
       "currency": "EUR",
       "paidAt": "2026-12-11T21:10:00Z",
       "status": "succeeded"
+    },
+    {
+      "id": "pi_mock_voltcart_002",
+      "merchantId": "acct_mock_voltcart",
+      "amount": 8950,
+      "currency": "EUR",
+      "paidAt": "2026-12-15T10:30:00Z",
+      "status": "succeeded"
     }
   ]
 }

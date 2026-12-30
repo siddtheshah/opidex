@@ -9,6 +9,7 @@ import {
 } from 'viem'
 import {
   decodeCurrency,
+  isBytes32,
   paymentFromJson,
   type AttestedEntity,
   type AttestedPayment,
@@ -63,6 +64,7 @@ export interface SubmitReviewInput {
 
 const PAGE_SIZE = 50
 const CONTENT_TIMEOUT_MS = 10_000
+const ATTESTOR_TIMEOUT_MS = 30_000
 
 /**
  * Reads and writes Opidex. Writes go through accounts that the RPC node itself unlocks,
@@ -143,6 +145,7 @@ export class OpidexClient {
   }
 
   async listReviews(entityId: Hex): Promise<PublishedReview[]> {
+    if (!isBytes32(entityId)) throw new Error('entityId must be a lowercase 32-byte hex value')
     const reviews: PublishedReview[] = []
     for (;;) {
       const page = await this.#public.readContract({
@@ -282,7 +285,7 @@ function toEntity(entity: { id: Hex; name: string; reviewCount: bigint }): Entit
 }
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, init)
+  const response = await fetch(url, { ...init, signal: AbortSignal.timeout(ATTESTOR_TIMEOUT_MS) })
   if (response.ok) return (await response.json()) as T
   // A proxy in front of a stopped attestor answers without our JSON error body.
   const body = (await response.json().catch(() => null)) as {
