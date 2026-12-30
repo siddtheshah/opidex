@@ -100,6 +100,7 @@ Businesses can publish totals, but a person's spending must never become traceab
 
 ## Entity profiles and volume
 
+- [ ] [Claimed: Claude-Profiles | Deadline: 2026-12-31T00:16:23Z] Let anyone create an unclaimed profile for an email address, and let whoever controls the address claim it. One account can claim several. Use mocked mailboxes on localnet, and record how this fits ADRs 0004 to 0007.
 - [ ] Let a business claim its profile by connecting Stripe with read-only access. Never charge for it.
 - [ ] Record total card-backed volume and transaction count for official profiles, by currency and period. Show how fresh the figures are.
 - [ ] Show the ratio of reviewed volume to total volume on official profiles. Keep "volume undisclosed" on unofficial ones.
