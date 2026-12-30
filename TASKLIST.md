@@ -10,6 +10,8 @@ These need a human answer. Tasks that depend on one name it.
 - [ ] **Refunds**: may a refunded customer still post a review, and is the refund shown?
 - [ ] **Production network**: Ethereum mainnet or an L2 such as Base.
 - [ ] **Seller replies**: may a business answer a review, and where is the answer stored?
+- [ ] **Link records**: are account links public on-chain, or held by the attestor? See [ADR 0004](contracts/opidex/adrs/0004-linked-transaction-accounts.md).
+- [ ] **Ticket disputes**: what happens when a customer says their review ticket went to the wrong account?
 
 ## Localnet proof of concept
 
@@ -41,6 +43,20 @@ The biggest unknown is whether a Stripe receipt proves the merchant, amount and 
 - [ ] Apply the refund decision, including payments refunded after a review is posted. *Needs: Refunds.*
 - [ ] Prototype checking receipts in a zero-knowledge proof, to remove the trusted attestor.
 - [ ] Add on-chain payments as a source, with a burned fee to make fake volume expensive. Label them separately from card payments.
+
+## Linked transaction accounts
+
+When a merchant cooperates, a two-way link decides in advance which account gets the review ticket. Customers of other merchants use one-sided proof from the section above. Follow [ADR 0004](contracts/opidex/adrs/0004-linked-transaction-accounts.md).
+
+- [ ] Confirm in Stripe's documentation and a test account that customer IDs belong to one merchant, and which permissions a Stripe App needs to write customer metadata.
+- [ ] Add link records with start and end times, and at most one active link per transaction account. Settle account recovery and the contract upgrade approach first. *Needs: Link records.*
+- [ ] Mock linking on localnet: the account signs, the customer confirms a code, and the merchant writes the Opidex account to the mocked customer.
+- [ ] Attest a linked payment only for the account linked when it was paid, whichever proof is presented. Test unlinking, relinking, edited metadata and a mismatched email address.
+- [ ] Build a Stripe App that writes the customer's side of the link, and lets the merchant check which account will get the ticket before charging.
+- [ ] Link on-chain wallets to an Opidex account with a signature from each.
+- [ ] Show on each review whether it came from a linked account or one-sided proof.
+- [ ] Before linking, tell customers that the merchant will see their Opidex account and its reviews.
+- [ ] Give customers a way to dispute a misdirected ticket. *Needs: Ticket disputes.*
 
 ## Entity profiles and volume
 
