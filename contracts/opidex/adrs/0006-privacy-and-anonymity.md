@@ -37,7 +37,9 @@ We assume that neither side of a payment is trying to expose the other to outsid
 
 ### Reporting volume
 
-Payment proofs stay on the user's device. The device adds them up and publishes only a result, with a zero-knowledge proof that it is correct.
+Payment proofs stay on the user's device. The device adds them up and publishes only a result, with a zero-knowledge proof that it is correct. [ADR 0007](0007-transaction-reports.md#4-publish-volume) describes the proof, which counts reports in a public pool.
+
+We assume that an ordinary computer can make this proof for a quarter of payments. If it cannot, the fallback is to publish each payment with its amount rounded and the customer replaced by an author code. That hides who the customer is, but shows more about each payment.
 
 | | Payments received | Payments made |
 | --- | --- | --- |
@@ -69,7 +71,7 @@ The rate must make fake volume cost more than it is worth, but stay low enough t
 - Links from a person's account to an email address or wallet are stored in a hidden form. The owner can prove a link without showing it to others.
 - A business can make its link public to run an official profile.
 - The checkout tag in ADR 0004 becomes a different code for each seller, not the handle. Sellers cannot compare codes to follow a customer.
-- Placeholders, sealed entries and volume proofs go through a relay in weekly batches. A person's account never sends a transaction for each payment.
+- Transaction reports, sealed entries and volume proofs go through a relay in weekly batches. A person's account never sends a transaction for each payment.
 
 ### What an opened review shows
 
@@ -114,9 +116,8 @@ These are already public, and Opidex cannot hide them. It must not make them eas
 
 ## Blockers
 
-1. **Private totals**: a prototype must prove a quarter of payments on an ordinary computer, without counting one twice.
-2. **Hidden links**: a ticket must be usable without showing which account or address it belongs to, while a claimed address still has only one account.
-3. **Seller evidence**: totals need signed proof of each payment, or of the processor's own total. ADR 0005 has the same gap.
+1. **Hidden links**: a ticket must be usable without showing which account or address it belongs to, while a claimed address still has only one account.
+2. **Seller evidence**: totals need signed proof of each payment, or of the processor's own total. ADR 0005 has the same gap.
 
 ## Open questions
 

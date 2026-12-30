@@ -2,7 +2,7 @@
 
 ## Status
 
-Draft, proposed 2026-12-30. Not ready to accept: see [Blockers](#blockers). It builds on the email links in [ADR 0004](0004-linked-transaction-accounts.md), which is also a draft, and changes two of its rules. [ADR 0006](0006-privacy-and-anonymity.md) sets the privacy rules.
+Draft, proposed 2026-12-30. Not ready to accept: see [Blockers](#blockers). It builds on the email links in [ADR 0004](0004-linked-transaction-accounts.md), which is also a draft, and changes two of its rules. [ADR 0006](0006-privacy-and-anonymity.md) sets the privacy rules, and [ADR 0007](0007-transaction-reports.md) defines how a payment is reported.
 
 ## Context
 
@@ -39,10 +39,10 @@ Every review is negative, so knowing that one was posted is almost as good as re
 
 | Step | When | What others see |
 | --- | --- | --- |
-| **Placeholder** | Routinely, for every payment the app can prove | Someone may review some payment due that week |
+| **Placeholder** | Routinely, when either side [reports the payment](0007-transaction-reports.md) | Someone may review some payment due that week |
 | **Sealed entry** | Only if the user goes ahead, any time before the deadline | One of that week's placeholders was used, but not which |
 
-1. **Placeholder.** The app proves the ticket and records a hidden reference to a review that may never be written. It does this whether or not the user is unhappy. It goes through a relay, and does not show the payment or the parties.
+1. **Placeholder.** Reporting a payment creates one for each side: a hidden reference to a review that may never be written. Payments are reported whether or not anyone is unhappy. It goes through a relay, and does not show the payment or the parties.
 2. **Sealed entry.** To post, the user proves that they hold one of the week's unused placeholders without showing which. The contract accepts one entry per placeholder. The entry cannot be changed or withdrawn, and is sent through a relay so that the sending address does not identify the author.
 3. **Opening.** At the deadline, all of the week's entries open together. Each one then shows the text and the limited details allowed by [ADR 0006](0006-privacy-and-anonymity.md#what-an-opened-review-shows). Unused placeholders expire without revealing their payment.
 
@@ -138,7 +138,7 @@ Unconfirmed reviews are published with a label, but do not count in totals or ra
 
 - Opidex would cover both sides of a trade. The product description, invariants and ranking must say so.
 - Every review is delayed until its deadline, including when the other side never joins. Payments older than the deadline cannot be reviewed.
-- The app must record placeholders and send blank entries for payments nobody complains about, which costs gas for each one.
-- The contract must record placeholders and sealed entries, track tickets by side, open profiles without an attested name, and store claims and confirmations. This needs a new deployment.
+- The app must report payments and send blank entries for payments nobody complains about, which costs gas for each one.
+- The contract must record reports and sealed entries, track tickets by side, open profiles without an attested name, and store claims and confirmations. This needs a new deployment.
 - The key operators are a new trusted group. They cannot write, change or remove reviews, but they can block new email profiles.
 - Reviews of customers through Stripe will often be unconfirmed, so they will carry less weight than reviews of businesses.

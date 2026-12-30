@@ -8,5 +8,6 @@
 | [0004](0004-linked-transaction-accounts.md) | Email links between Opidex accounts and payments | Proposed | 2026-12-30 |
 | [0005](0005-symmetric-review-tickets.md) | Review tickets for both sides, and unclaimed profiles | Proposed | 2026-12-30 |
 | [0006](0006-privacy-and-anonymity.md) | Privacy and anonymity | Proposed | 2026-12-30 |
+| [0007](0007-transaction-reports.md) | Transaction reports | Proposed | 2026-12-30 |
 
 Statuses are Proposed, Accepted, Implemented, Superseded and Deprecated. New records use these headings: Status, Context, Decision, Alternatives, Threats and limits, Consequences.

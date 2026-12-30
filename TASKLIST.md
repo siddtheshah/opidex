@@ -61,6 +61,16 @@ An email address connects an Opidex account to its payments, without a trusted s
 - [ ] Link on-chain wallets to an Opidex account with a signature from each.
 - [ ] Show on each review which kind of proof it used.
 
+## Transaction reports
+
+Tickets, reviews and volume all start from one encrypted report of a payment. Follow the draft [ADR 0007](contracts/opidex/adrs/0007-transaction-reports.md). Clear its blockers before building the contract.
+
+- [ ] Using both sides' evidence for one real Stripe payment, check whether each side can get the same payment ID.
+- [ ] Prototype an encrypted report that both parties can read and outsiders cannot. Cover on-chain payments, where the transaction ID and addresses are public.
+- [ ] Test that the other party cannot tell from the ticket mark whether a review was posted.
+- [ ] Report every provable payment automatically from both the seller's software and the customer's app.
+- [ ] Show a seller's complaint rate beside the rate of the whole quarter's pool. Test small and polluted pools.
+
 ## Tickets for both sides
 
 Each side of a payment can review the other, even if the other has not joined. Follow the draft [ADR 0005](contracts/opidex/adrs/0005-symmetric-review-tickets.md). Clear its blockers before building the contract. *All need: Reviews of customers.*
@@ -68,7 +78,7 @@ Each side of a payment can review the other, even if the other has not joined. F
 - [ ] Using a real Stripe payment, record what the receipt proves about the business, and which signed evidence the seller holds that names the customer and the same payment ID.
 - [ ] Prototype the shared-key email hash. Check that the operators never see the address and that the result can be verified inside the email proof.
 - [ ] Prototype placeholders and sealed entries. Check that nobody can connect the two before the deadline, and that anyone can open an entry after it.
-- [ ] Record a placeholder for every payment the app can prove, and send blank entries for unused ones. Measure the gas cost per payment.
+- [ ] Send blank entries for unused placeholders. Measure the gas cost per payment.
 - [ ] Set the smallest weekly crowd that hides a review, and warn the user below it.
 - [ ] Add sealed reviews to the contract and client. Test late, duplicate, blank, unreadable and ticketless entries.
 - [ ] Track used tickets by payment and side in the contract. Test that neither side can use up the other's ticket.
@@ -79,7 +89,7 @@ Each side of a payment can review the other, even if the other has not joined. F
 
 Businesses can publish totals, but a person's spending must never become traceable. Follow the draft [ADR 0006](contracts/opidex/adrs/0006-privacy-and-anonymity.md). Clear its blockers before building the contract.
 
-- [ ] Prototype private volume totals. Prove a quarter of payments on an ordinary computer, and test that no payment counts twice.
+- [ ] Prototype private volume totals. Prove at least N payments and V volume from a quarter's pool of reports, and test that no payment counts twice. ADR 0006 assumes an ordinary computer can do this.
 - [ ] Prototype hidden links from an account to an email address or wallet, with one account per address.
 - [ ] Choose the minimum payments, minimum customers and rounding for published totals. Test them against someone who knows some of the payments.
 - [ ] Limit opened reviews to the details ADR 0006 allows. Test that outsiders cannot recover the payment ID, exact amount, exact date, email address or author, including from volume totals.
