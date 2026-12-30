@@ -52,6 +52,7 @@ The biggest unknown is whether a Stripe receipt proves the merchant, amount and 
 
 ## Ranking and discovery
 
+- [ ] Enforce negative-only reviews through the ranking protocol. Specify how praise and off-topic text are detected and kept out of rankings, since nobody can delete them. Follow [ADR 0003](contracts/opidex/adrs/0003-negative-only-through-ranking.md).
 - [ ] Specify a ranking by transaction count and by value, adjusted for sample size. One complaint in 2 sales must not rank like 500 in 1,000. Publish the formula and test edge cases.
 - [ ] Build an indexer that rebuilds all profiles, reviews and rankings from chain data alone, so anyone can check or host them.
 - [ ] Add search, categories and sorting for the launch niche. *Needs: Launch niche.*
@@ -71,6 +72,15 @@ The biggest unknown is whether a Stripe receipt proves the merchant, amount and 
 - [ ] Warn about personal information in a draft before it becomes permanent.
 - [ ] Decide on evidence such as photos, and support for languages other than English.
 - [ ] Add seller replies. *Needs: Seller replies.*
+
+## Contract upgradeability
+
+The current contract cannot be upgraded, so any fix or lost attestor key means a new deployment. The design notes warn that whoever holds an upgrade key can change the rules.
+
+- [ ] Choose an upgrade approach and record it in an ADR that updates [ADR 0001](contracts/opidex/adrs/0001-ethereum-and-arweave.md). Compare versioned deployments behind a registry, a timelocked proxy, and upgrades that need several independent signers.
+- [ ] Guarantee that no upgrade can edit, delete or hide an existing review, or let a used payment be reviewed again. Test each guarantee against an upgraded contract.
+- [ ] Carry accounts, profiles, used payments and reviews across versions, and let the client and indexer read all versions as one history.
+- [ ] Rehearse an upgrade and an attestor key replacement on localnet, with public notice before either takes effect.
 
 ## Moderation and legal
 

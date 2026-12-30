@@ -9,11 +9,13 @@ interface Props {
   selected: number
   onSelect(index: number): void
   onChanged(): Promise<void>
+  /** Shared with the review form, so the wallet cannot change during a transaction. */
+  busy: boolean
+  setBusy(busy: boolean): void
 }
 
-export function AccountPanel({ client, accounts, selected, onSelect, onChanged }: Props) {
+export function AccountPanel({ client, accounts, selected, onSelect, onChanged, busy, setBusy }: Props) {
   const [handle, setHandle] = useState('')
-  const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const account = accounts[selected]!
 
@@ -62,7 +64,7 @@ export function AccountPanel({ client, accounts, selected, onSelect, onChanged }
             />
           </label>
           <button className="primary" disabled={busy}>
-            {busy ? 'Registering…' : 'Register account'}
+            Register account
           </button>
         </form>
       )}

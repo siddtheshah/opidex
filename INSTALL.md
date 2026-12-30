@@ -26,7 +26,7 @@ git submodule update --init
 npm run localnet:setup
 ```
 
-This starts both chains and the attestor, deploys the contract, and opens profiles for Northwind Movers and Brightline Contracting. Press Ctrl+C to stop. Every start is a clean slate: chain data, the attestor key and the Arweave wallet are all replaced.
+This starts both chains and the attestor, deploys the contract, and opens profiles for Northwind Movers and Brightline Contracting. Press Ctrl+C to stop. Every start on the same ports is a clean slate: chain data, the attestor key and the Arweave wallet are all replaced.
 
 | Service | Default address | Override |
 | --- | --- | --- |
@@ -63,5 +63,5 @@ To use a Chromium you already have, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` in
 ## Troubleshooting
 
 - **"Localnet is not reachable" in the web app:** start `npm run localnet:setup` and reload. If you changed ports, restart `npm run dev` too.
-- **A port is already in use:** stop the other process or set a different port in `.env`.
+- **A port is already in use:** setup stops with an error and leaves the other localnet alone. Stop the other process or set a different port in `.env`.
 - **"The committed ABI matches the contract source" fails:** run `npm run contracts:build` and commit the updated file.

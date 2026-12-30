@@ -16,6 +16,8 @@ export function App() {
   const [accountIndex, setAccountIndex] = useState(0)
   const [entities, setEntities] = useState<EntitySummary[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [refreshError, setRefreshError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const refresh = useCallback(async (connected: OpidexClient) => {
@@ -53,17 +55,27 @@ export function App() {
   if (!client || !account) return <main className="notice">Connecting to localnet…</main>
 
   const selected = entities.find((entity) => entity.id === selectedId)
-  const onChanged = () => refresh(client)
+  // Never rejects: a failed reload must not make a finished transaction look like it failed.
+  const onChanged = () =>
+    refresh(client).then(
+      () => setRefreshError(null),
+      (cause: unknown) => setRefreshError(describeError(cause)),
+    )
 
   return (
     <>
       <header>
-        <button className="brand" onClick={() => setSelectedId(null)}>
+        <button className="brand" disabled={busy} onClick={() => setSelectedId(null)}>
           Opidex
         </button>
         <span className="tag">Localnet · mocked payments</span>
       </header>
       <main>
+        {refreshError && (
+          <p className="error" role="alert">
+            Your change went through, but this page could not update. Reload to see it. ({refreshError})
+          </p>
+        )}
         <AccountPanel
           key={account.address}
           client={client}
@@ -71,6 +83,8 @@ export function App() {
           selected={accountIndex}
           onSelect={setAccountIndex}
           onChanged={onChanged}
+          busy={busy}
+          setBusy={setBusy}
         />
         {selected ? (
           <EntityProfile
@@ -80,6 +94,8 @@ export function App() {
             account={account}
             onBack={() => setSelectedId(null)}
             onChanged={onChanged}
+            busy={busy}
+            setBusy={setBusy}
           />
         ) : (
           <section>

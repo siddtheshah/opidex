@@ -1,9 +1,11 @@
 import {
+  AttestorError,
   attestationDomain,
   attestationTypes,
   encodeCurrency,
   encodeReviewDocument,
   entityIdFor,
+  isBytes32,
   parseReviewDocument,
   paymentFromJson,
   paymentKeyFor,
@@ -14,7 +16,6 @@ import {
   type ReviewDocument,
 } from '@opidex/protocol'
 import { getAddress, isAddress, isHex, verifyTypedData, type Address, type Hex, type LocalAccount } from 'viem'
-import { AttestorError } from './errors.ts'
 import type { ContentStore, PaymentSource } from './types.ts'
 
 const ATTESTATION_LIFETIME_SECONDS = 15 * 60
@@ -66,7 +67,10 @@ export class AttestorService {
     }
 
     const paidAt = Date.parse(transaction.paidAt)
-    if (Number.isNaN(paidAt)) throw new Error(`Transaction ${transaction.id} has an invalid payment date`)
+    // This is a fault in the source, not the request. The message reaches the log, so it must not name the transaction.
+    if (Number.isNaN(paidAt) || !Number.isSafeInteger(transaction.amount) || transaction.amount <= 0) {
+      throw new Error(`Payment source "${this.#source.name}" returned an invalid date or amount`)
+    }
     const payment: Payment = {
       paymentKey: paymentKeyFor(this.#source.name, transaction.id),
       entityId,
@@ -120,7 +124,7 @@ export class AttestorService {
       primaryType: 'Payment',
       message: payment,
       signature: body.signature,
-    })
+    }).catch(() => false) // It throws on signatures and field values that cannot be encoded.
     if (!signed) throw new AttestorError('INVALID_ATTESTATION', 'The payment attestation is not valid')
     if (payment.expiresAt * 1000n < BigInt(this.#now())) {
       throw new AttestorError('INVALID_ATTESTATION', 'The payment attestation has expired')
@@ -138,10 +142,10 @@ function requireObject(input: unknown): Record<string, unknown> {
 }
 
 function requireBytes32(value: unknown, field: string): Hex {
-  if (typeof value !== 'string' || !/^0x[0-9a-f]{64}$/.test(value)) {
+  if (!isBytes32(value)) {
     throw new AttestorError('INVALID_REQUEST', `${field} must be a lowercase 32-byte hex value`)
   }
-  return value as Hex
+  return value
 }
 
 function parsePayment(value: unknown): Payment {

@@ -54,6 +54,9 @@ export function attestationDomain(chainId: number, contract: Address) {
   return { name: 'Opidex', version: '1', chainId, verifyingContract: contract } as const
 }
 
+/** Entity IDs and payment keys are compared as text, so only the lowercase form is valid. */
+export const isBytes32 = (value: unknown): value is Hex => typeof value === 'string' && /^0x[0-9a-f]{64}$/.test(value)
+
 function sourceKey(kind: 'entity' | 'payment', source: string, id: string): Hex {
   if (!source || !id) throw new Error(`A ${kind} key needs a source and an ID`)
   return keccak256(

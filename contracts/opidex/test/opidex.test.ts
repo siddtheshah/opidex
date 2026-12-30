@@ -99,7 +99,7 @@ async function submit(
   message: Payment,
   { signature, account = reviewer, content = CONTENT_HASH }: { signature?: Hex; account?: Address; content?: Hex } = {},
 ) {
-  const { request, result } = await chain.simulateContract({
+  const { request } = await chain.simulateContract({
     address: contract,
     abi: opidexAbi,
     account,
@@ -107,7 +107,6 @@ async function submit(
     args: [message, signature ?? (await sign(message)), ARWEAVE_ID, content],
   })
   await chain.waitForTransactionReceipt({ hash: await chain.writeContract({ ...request, chain: null }) })
-  return result
 }
 
 const revertsWith = (name: string) => (error: unknown) => {
@@ -124,7 +123,7 @@ test('the committed ABI matches the contract source', () => {
 test('a registered customer publishes one review against an entity', async () => {
   await register(reviewer, 'casey_01')
   await openEntity()
-  assert.equal(await submit(await payment()), 0n)
+  await submit(await payment())
 
   const read = { address: contract, abi: opidexAbi } as const
   const [review] = await chain.readContract({ ...read, functionName: 'listReviews', args: [entityId, 0n, 10n] })

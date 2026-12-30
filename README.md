@@ -2,7 +2,7 @@
 
 Opidex is a review site where no business can pay or befriend the host to clean up its record. A customer proves a real payment, then posts a negative review that nobody can edit or delete.
 
-- **Negative reviews only.** There is nothing to gain from fake praise.
+- **Negative reviews only.** There is nothing to gain from fake praise. Ranking will enforce this later; the contract does not check it.
 - **One payment, one review.** The contract accepts each payment once.
 - **Permanent.** Ethereum holds the review record. Arweave holds the text, and the contract stores its hash.
 - **No host override.** The contract has no owner, upgrade, edit or delete function.

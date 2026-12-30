@@ -112,6 +112,37 @@ test('refuses to store text without a matching, current attestation', async () =
   assert.equal(stored.length, 0)
 })
 
+test('malformed signatures and payment fields are refusals, not server errors', async () => {
+  const { service, stored } = setup()
+  const attested = await service.attestPayment({ transactionId: 'pi_1', entityId, reviewer })
+  const document = documentFor(attested)
+  const signatures = ['0x1234', `0x${'00'.repeat(65)}`, `${attested.signature.slice(0, -2)}05`]
+  for (const signature of signatures) {
+    await assert.rejects(service.storeReview({ ...attested, signature, document }), { code: 'INVALID_ATTESTATION' })
+  }
+  const changes = [{ currency: '0x55534455' }, { proofType: 999 }, { proofType: 1.5 }, { expiresAt: '9'.repeat(20) }]
+  for (const change of changes) {
+    const payment = { ...attested.payment, ...change }
+    await assert.rejects(service.storeReview({ ...attested, payment, document }), { code: 'INVALID_ATTESTATION' })
+  }
+  assert.equal(stored.length, 0)
+})
+
+test('a source fault is never signed, and its error does not name the transaction', async () => {
+  for (const fault of [{ paidAt: 'yesterday' }, { amount: 0 }, { amount: -5 }, { amount: 1.5 }]) {
+    const service = new AttestorService({
+      signer, chainId, contract,
+      source: new MockPaymentSource([{ id: 'acct_1', name: 'A' }], [{ ...paid, id: 'pi_SECRET', ...fault }]),
+      store: { store: async () => assert.fail('nothing should be stored') },
+    })
+    await assert.rejects(service.attestPayment({ transactionId: 'pi_SECRET', entityId, reviewer }), (error: Error) => {
+      assert.match(error.message, /invalid date or amount/)
+      assert.ok(!error.stack?.includes('pi_SECRET'))
+      return true
+    })
+  }
+})
+
 test('fixtures must be consistent', () => {
   assert.throws(() => new MockPaymentSource([], [paid]), { message: /unknown merchant/ })
   assert.throws(() => new MockPaymentSource([{ id: 'acct_1', name: 'A' }], [paid, paid]), { message: /Duplicate/ })

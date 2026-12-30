@@ -2,10 +2,10 @@ import {
   createPublicClient,
   createWalletClient,
   http,
-  parseEventLogs,
   type Address,
   type Hex,
   type PublicClient,
+  type WriteContractParameters,
 } from 'viem'
 import {
   decodeCurrency,
@@ -14,6 +14,7 @@ import {
   type AttestedPayment,
   type ProofType,
 } from './attestation.ts'
+import { AttestorError, type AttestorErrorCode } from './errors.ts'
 import { opidexAbi } from './generated/abi.ts'
 import {
   arweaveIdFromHex,
@@ -35,7 +36,6 @@ export interface Deployment {
 export interface EntitySummary {
   id: Hex
   name: string
-  openedAt: number
   reviewCount: number
 }
 
@@ -47,7 +47,6 @@ export interface PublishedReview {
   amount: bigint
   currency: string
   paidAt: number
-  submittedAt: number
   proofType: ProofType
   arweaveTxId: string
   document: ReviewDocument | null
@@ -62,16 +61,8 @@ export interface SubmitReviewInput {
   body: string
 }
 
-export class AttestorError extends Error {
-  readonly code: string
-  constructor(code: string, message: string) {
-    super(message)
-    this.name = 'AttestorError'
-    this.code = code
-  }
-}
-
 const PAGE_SIZE = 50
+const CONTENT_TIMEOUT_MS = 10_000
 
 /**
  * Reads and writes Opidex. Writes go through accounts that the RPC node itself unlocks,
@@ -81,10 +72,12 @@ export class OpidexClient {
   readonly deployment: Deployment
   readonly #attestorUrl: string
   readonly #public: PublicClient
+  readonly #contentTimeoutMs: number
 
-  constructor(deployment: Deployment, attestorUrl: string) {
+  constructor(deployment: Deployment, attestorUrl: string, contentTimeoutMs = CONTENT_TIMEOUT_MS) {
     this.deployment = deployment
     this.#attestorUrl = attestorUrl
+    this.#contentTimeoutMs = contentTimeoutMs
     this.#public = createPublicClient({ transport: http(deployment.rpcUrl), pollingInterval: 100 })
   }
 
@@ -107,28 +100,27 @@ export class OpidexClient {
   }
 
   async registerAccount(account: Address, handle: string): Promise<void> {
-    const { request } = await this.#public.simulateContract({
-      ...this.#contract,
-      account,
-      functionName: 'registerAccount',
-      args: [handle],
-    })
-    await this.#confirm(await this.#wallet(account).writeContract({ ...request, chain: null }))
+    await this.#send(account, () =>
+      this.#public.simulateContract({
+        ...this.#contract,
+        account,
+        functionName: 'registerAccount',
+        args: [handle],
+      }),
+    )
   }
 
   async listEntities(): Promise<EntitySummary[]> {
-    const total = await this.#public.readContract({ ...this.#contract, functionName: 'entityCount' })
     const entities: EntitySummary[] = []
-    while (BigInt(entities.length) < total) {
+    for (;;) {
       const page = await this.#public.readContract({
         ...this.#contract,
         functionName: 'listEntities',
         args: [BigInt(entities.length), BigInt(PAGE_SIZE)],
       })
-      if (page.length === 0) throw new Error('The contract returned an incomplete entity list')
       entities.push(...page.map(toEntity))
+      if (page.length < PAGE_SIZE) return entities
     }
-    return entities
   }
 
   /** Returns null when no profile has been opened. */
@@ -140,13 +132,14 @@ export class OpidexClient {
   /** Opens an unofficial profile for a merchant that the attestor recognizes. */
   async openEntity(account: Address, entityId: Hex): Promise<void> {
     const entity = await this.#post<AttestedEntity>('/v1/entities/attest', { entityId })
-    const { request } = await this.#public.simulateContract({
-      ...this.#contract,
-      account,
-      functionName: 'openEntity',
-      args: [entity.entityId, entity.name, entity.signature],
-    })
-    await this.#confirm(await this.#wallet(account).writeContract({ ...request, chain: null }))
+    await this.#send(account, () =>
+      this.#public.simulateContract({
+        ...this.#contract,
+        account,
+        functionName: 'openEntity',
+        args: [entity.entityId, entity.name, entity.signature],
+      }),
+    )
   }
 
   async listReviews(entityId: Hex): Promise<PublishedReview[]> {
@@ -161,7 +154,7 @@ export class OpidexClient {
         const arweaveTxId = arweaveIdFromHex(review.arweaveTxId)
         const [handle, stored] = await Promise.all([
           this.handleOf(review.reviewer),
-          this.#readDocument(arweaveTxId, review),
+          this.#readDocument(arweaveTxId, { ...review, entityId }),
         ])
         if (!handle) throw new Error(`Reviewer ${review.reviewer} has no registered handle`)
         return {
@@ -171,7 +164,6 @@ export class OpidexClient {
           amount: review.amount,
           currency: decodeCurrency(review.currency),
           paidAt: Number(review.paidAt),
-          submittedAt: Number(review.submittedAt),
           proofType: review.proofType as ProofType,
           arweaveTxId,
           ...stored,
@@ -186,7 +178,7 @@ export class OpidexClient {
    * Attests the payment, stores the text on Arweave, checks the stored bytes, then records the review.
    * An unopened entity gets its profile first.
    */
-  async submitReview(input: SubmitReviewInput): Promise<{ reviewId: bigint; hash: Hex; arweaveTxId: string }> {
+  async submitReview(input: SubmitReviewInput): Promise<{ arweaveTxId: string }> {
     const { account, entityId } = input
     if (!(await this.handleOf(account))) throw new Error('Register an account before submitting a review')
 
@@ -202,7 +194,14 @@ export class OpidexClient {
       args: [payment.paymentKey],
     })
     if (used) throw new Error('This transaction already has a review')
-    if (!(await this.getEntity(entityId))) await this.openEntity(account, entityId)
+    if (!(await this.getEntity(entityId))) {
+      try {
+        await this.openEntity(account, entityId)
+      } catch (error) {
+        // Another reviewer may have opened the same profile first, which is just as good.
+        if (!(await this.getEntity(entityId))) throw error
+      }
+    }
 
     const document: ReviewDocument = {
       schema: 'opidex-review/1',
@@ -217,31 +216,32 @@ export class OpidexClient {
       throw new Error('The text stored on Arweave does not match the submitted review')
     }
 
-    const { request } = await this.#public.simulateContract({
-      ...this.#contract,
-      account,
-      functionName: 'submitReview',
-      args: [payment, attested.signature, arweaveIdToHex(arweaveTxId), contentHash],
-    })
-    const hash = await this.#wallet(account).writeContract({ ...request, chain: null })
-    const receipt = await this.#confirm(hash)
-    const [event] = parseEventLogs({ abi: opidexAbi, eventName: 'ReviewSubmitted', logs: receipt.logs })
-    if (!event) throw new Error(`Transaction ${hash} did not record a review`)
-    return { reviewId: event.args.reviewId, hash, arweaveTxId }
+    await this.#send(account, () =>
+      this.#public.simulateContract({
+        ...this.#contract,
+        account,
+        functionName: 'submitReview',
+        args: [payment, attested.signature, arweaveIdToHex(arweaveTxId), contentHash],
+      }),
+    )
+    return { arweaveTxId }
   }
 
-  #wallet(account: Address) {
-    return createWalletClient({ account, transport: http(this.deployment.rpcUrl) })
-  }
-
-  async #confirm(hash: Hex) {
+  async #send(account: Address, simulate: () => Promise<{ request: unknown }>): Promise<void> {
+    const { request } = await simulate()
+    const wallet = createWalletClient({ account, transport: http(this.deployment.rpcUrl) })
+    const hash = await wallet.writeContract({ ...(request as WriteContractParameters), chain: null })
     const receipt = await this.#public.waitForTransactionReceipt({ hash })
-    if (receipt.status !== 'success') throw new Error(`Transaction ${hash} reverted`)
-    return receipt
+    if (receipt.status === 'success') return
+    // Another transaction won a race after the simulation. Simulating again names the reason.
+    await simulate()
+    throw new Error(`Transaction ${hash} reverted`)
   }
 
   async #fetchContent(arweaveTxId: string): Promise<Uint8Array> {
-    const response = await fetch(`${this.deployment.arweaveUrl}/${arweaveTxId}`)
+    const response = await fetch(`${this.deployment.arweaveUrl}/${arweaveTxId}`, {
+      signal: AbortSignal.timeout(this.#contentTimeoutMs),
+    })
     if (!response.ok) throw new Error(`Arweave returned ${response.status} for ${arweaveTxId}`)
     return new Uint8Array(await response.arrayBuffer())
   }
@@ -273,21 +273,21 @@ export class OpidexClient {
   }
 }
 
-function toEntity(entity: { id: Hex; name: string; openedAt: bigint; reviewCount: bigint }): EntitySummary {
+function toEntity(entity: { id: Hex; name: string; reviewCount: bigint }): EntitySummary {
   return {
     id: entity.id,
     name: entity.name,
-    openedAt: Number(entity.openedAt),
     reviewCount: Number(entity.reviewCount),
   }
 }
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init)
-  const body = (await response.json()) as T | { error: { code: string; message: string } }
-  if (!response.ok) {
-    const { error } = body as { error: { code: string; message: string } }
-    throw new AttestorError(error.code, error.message)
-  }
-  return body as T
+  if (response.ok) return (await response.json()) as T
+  // A proxy in front of a stopped attestor answers without our JSON error body.
+  const body = (await response.json().catch(() => null)) as {
+    error?: { code: AttestorErrorCode; message: string }
+  } | null
+  if (!body?.error) throw new AttestorError('UNAVAILABLE', `The attestor is not available (HTTP ${response.status})`)
+  throw new AttestorError(body.error.code, body.error.message)
 }

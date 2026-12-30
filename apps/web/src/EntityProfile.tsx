@@ -15,9 +15,11 @@ interface Props {
   account: Account
   onBack(): void
   onChanged(): Promise<void>
+  busy: boolean
+  setBusy(busy: boolean): void
 }
 
-export function EntityProfile({ client, entity, account, onBack, onChanged }: Props) {
+export function EntityProfile({ client, entity, account, onBack, onChanged, busy, setBusy }: Props) {
   const [reviews, setReviews] = useState<PublishedReview[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
 
@@ -36,7 +38,7 @@ export function EntityProfile({ client, entity, account, onBack, onChanged }: Pr
 
   return (
     <section>
-      <button className="link" onClick={onBack}>
+      <button className="link" disabled={busy} onClick={onBack}>
         ← All businesses
       </button>
       <h1>{entity.name}</h1>
@@ -48,6 +50,8 @@ export function EntityProfile({ client, entity, account, onBack, onChanged }: Pr
         client={client}
         entity={entity}
         account={account}
+        busy={busy}
+        setBusy={setBusy}
         onPublished={() => Promise.all([load(), onChanged()])}
       />
 
@@ -82,15 +86,14 @@ export function EntityProfile({ client, entity, account, onBack, onChanged }: Pr
   )
 }
 
-interface FormProps extends Pick<Props, 'client' | 'entity' | 'account'> {
+interface FormProps extends Pick<Props, 'client' | 'entity' | 'account' | 'busy' | 'setBusy'> {
   onPublished(): Promise<unknown>
 }
 
-function ReviewForm({ client, entity, account, onPublished }: FormProps) {
+function ReviewForm({ client, entity, account, busy, setBusy, onPublished }: FormProps) {
   const [transactionId, setTransactionId] = useState('')
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')
-  const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<{ error: boolean; message: string } | null>(null)
 
   if (!account.handle) return <p className="card">Register an account above to submit a complaint.</p>

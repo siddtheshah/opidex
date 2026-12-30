@@ -1,4 +1,5 @@
 import { bytesToHex, hexToBytes, sha256, type Hex } from 'viem'
+import { isBytes32 } from './attestation.ts'
 
 export const REVIEW_LIMITS = { title: 120, body: 5000 } as const
 
@@ -11,18 +12,16 @@ export interface ReviewDocument {
   body: string
 }
 
-const BYTES32 = /^0x[0-9a-f]{64}$/
-
 export function parseReviewDocument(value: unknown): ReviewDocument {
   if (typeof value !== 'object' || value === null) throw new Error('Review document must be an object')
   const { schema, entityId, paymentKey, title, body } = value as Record<string, unknown>
   if (schema !== 'opidex-review/1') throw new Error('Unsupported review document schema')
-  if (typeof entityId !== 'string' || !BYTES32.test(entityId)) throw new Error('Invalid review entity')
-  if (typeof paymentKey !== 'string' || !BYTES32.test(paymentKey)) throw new Error('Invalid review payment key')
+  if (!isBytes32(entityId)) throw new Error('Invalid review entity')
+  if (!isBytes32(paymentKey)) throw new Error('Invalid review payment key')
   return {
     schema,
-    entityId: entityId as Hex,
-    paymentKey: paymentKey as Hex,
+    entityId,
+    paymentKey,
     title: requireText('title', title),
     body: requireText('body', body),
   }

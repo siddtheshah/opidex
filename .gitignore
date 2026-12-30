@@ -5,7 +5,7 @@ artifacts/
 .env
 .env.*
 !.env.example
-# Localnet state holds a generated attestor key and Arweave wallet.
+# Data from the local Arweave gateway.
 .localnet/
 playwright-report/
 test-results/

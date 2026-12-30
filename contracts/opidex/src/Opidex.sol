@@ -28,6 +28,12 @@ contract Opidex is EIP712 {
         uint64 expiresAt;
     }
 
+    struct Profile {
+        string name;
+        uint64 openedAt;
+    }
+
+    /// @notice A profile as returned by the view functions.
     struct Entity {
         bytes32 id;
         string name;
@@ -36,7 +42,6 @@ contract Opidex is EIP712 {
     }
 
     struct Review {
-        bytes32 entityId;
         bytes32 paymentKey;
         address reviewer;
         uint64 paidAt;
@@ -61,18 +66,16 @@ contract Opidex is EIP712 {
     /// @notice Reviewed volume in minor units. Currencies are never added together.
     mapping(bytes32 entityId => mapping(bytes3 currency => uint256 amount)) public reviewedVolume;
 
-    mapping(bytes32 entityId => Entity) private _entities;
+    mapping(bytes32 entityId => Profile) private _profiles;
     bytes32[] private _entityIds;
-    Review[] private _reviews;
-    mapping(bytes32 entityId => uint256[] reviewIds) private _entityReviews;
+    mapping(bytes32 entityId => Review[]) private _reviews;
 
     event AccountRegistered(address indexed account, string handle);
     event EntityOpened(bytes32 indexed entityId, string name);
     event ReviewSubmitted(
-        uint256 indexed reviewId,
         bytes32 indexed entityId,
         address indexed reviewer,
-        bytes32 paymentKey,
+        bytes32 indexed paymentKey,
         bytes32 arweaveTxId,
         bytes32 contentHash
     );
@@ -118,10 +121,10 @@ contract Opidex is EIP712 {
     /// @notice Opens an unofficial profile. Anyone may pay for it; the attestor vouches for the merchant's name.
     function openEntity(bytes32 entityId, string calldata name, bytes calldata signature) external {
         if (entityId == bytes32(0) || bytes(name).length == 0 || bytes(name).length > 128) revert InvalidEntity();
-        if (_entities[entityId].openedAt != 0) revert EntityExists();
+        if (_profiles[entityId].openedAt != 0) revert EntityExists();
         _requireAttested(keccak256(abi.encode(ENTITY_TYPEHASH, entityId, keccak256(bytes(name)))), signature);
 
-        _entities[entityId] = Entity(entityId, name, uint64(block.timestamp), 0);
+        _profiles[entityId] = Profile(name, uint64(block.timestamp));
         _entityIds.push(entityId);
         emit EntityOpened(entityId, name);
     }
@@ -133,7 +136,7 @@ contract Opidex is EIP712 {
         bytes calldata signature,
         bytes32 arweaveTxId,
         bytes32 contentHash
-    ) external returns (uint256 reviewId) {
+    ) external {
         if (bytes(handleOf[msg.sender]).length == 0) revert NotRegistered();
         if (payment.reviewer != msg.sender) revert WrongReviewer();
         if (block.timestamp > payment.expiresAt) revert AttestationExpired();
@@ -142,18 +145,14 @@ contract Opidex is EIP712 {
         }
         if (arweaveTxId == bytes32(0) || contentHash == bytes32(0)) revert InvalidContent();
         if (paymentUsed[payment.paymentKey]) revert PaymentAlreadyReviewed();
-        Entity storage entity = _entities[payment.entityId];
-        if (entity.openedAt == 0) revert UnknownEntity();
+        if (_profiles[payment.entityId].openedAt == 0) revert UnknownEntity();
         // Every field is a static type, so encoding the struct matches the EIP-712 field encoding.
         _requireAttested(keccak256(abi.encode(PAYMENT_TYPEHASH, payment)), signature);
 
         paymentUsed[payment.paymentKey] = true;
-        entity.reviewCount += 1;
         reviewedVolume[payment.entityId][payment.currency] += payment.amount;
-        reviewId = _reviews.length;
-        _reviews.push(
+        _reviews[payment.entityId].push(
             Review({
-                entityId: payment.entityId,
                 paymentKey: payment.paymentKey,
                 reviewer: msg.sender,
                 paidAt: payment.paidAt,
@@ -165,19 +164,13 @@ contract Opidex is EIP712 {
                 contentHash: contentHash
             })
         );
-        _entityReviews[payment.entityId].push(reviewId);
-        emit ReviewSubmitted(
-            reviewId, payment.entityId, msg.sender, payment.paymentKey, arweaveTxId, contentHash
-        );
+        emit ReviewSubmitted(payment.entityId, msg.sender, payment.paymentKey, arweaveTxId, contentHash);
     }
 
     /// @notice Returns an entity. `openedAt` is zero when no profile exists.
-    function getEntity(bytes32 entityId) external view returns (Entity memory) {
-        return _entities[entityId];
-    }
-
-    function entityCount() external view returns (uint256) {
-        return _entityIds.length;
+    function getEntity(bytes32 entityId) public view returns (Entity memory) {
+        Profile storage profile = _profiles[entityId];
+        return Entity(entityId, profile.name, profile.openedAt, uint64(_reviews[entityId].length));
     }
 
     /// @notice Lists profiles in the order they were opened.
@@ -185,17 +178,17 @@ contract Opidex is EIP712 {
         uint256 size = _pageSize(_entityIds.length, offset, limit);
         page = new Entity[](size);
         for (uint256 i = 0; i < size; ++i) {
-            page[i] = _entities[_entityIds[offset + i]];
+            page[i] = getEntity(_entityIds[offset + i]);
         }
     }
 
     /// @notice Lists an entity's reviews, oldest first.
     function listReviews(bytes32 entityId, uint256 offset, uint256 limit) external view returns (Review[] memory page) {
-        uint256[] storage ids = _entityReviews[entityId];
-        uint256 size = _pageSize(ids.length, offset, limit);
+        Review[] storage reviews = _reviews[entityId];
+        uint256 size = _pageSize(reviews.length, offset, limit);
         page = new Review[](size);
         for (uint256 i = 0; i < size; ++i) {
-            page[i] = _reviews[ids[offset + i]];
+            page[i] = reviews[offset + i];
         }
     }
 

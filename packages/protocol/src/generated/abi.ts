@@ -146,12 +146,6 @@ export const opidexAbi = [
     "inputs": [
       {
         "indexed": true,
-        "internalType": "uint256",
-        "name": "reviewId",
-        "type": "uint256"
-      },
-      {
-        "indexed": true,
         "internalType": "bytes32",
         "name": "entityId",
         "type": "bytes32"
@@ -163,7 +157,7 @@ export const opidexAbi = [
         "type": "address"
       },
       {
-        "indexed": false,
+        "indexed": true,
         "internalType": "bytes32",
         "name": "paymentKey",
         "type": "bytes32"
@@ -235,19 +229,6 @@ export const opidexAbi = [
         "internalType": "uint256[]",
         "name": "extensions",
         "type": "uint256[]"
-      }
-    ],
-    "stateMutability": "view",
-    "type": "function"
-  },
-  {
-    "inputs": [],
-    "name": "entityCount",
-    "outputs": [
-      {
-        "internalType": "uint256",
-        "name": "",
-        "type": "uint256"
       }
     ],
     "stateMutability": "view",
@@ -381,11 +362,6 @@ export const opidexAbi = [
     "outputs": [
       {
         "components": [
-          {
-            "internalType": "bytes32",
-            "name": "entityId",
-            "type": "bytes32"
-          },
           {
             "internalType": "bytes32",
             "name": "paymentKey",
@@ -585,13 +561,7 @@ export const opidexAbi = [
       }
     ],
     "name": "submitReview",
-    "outputs": [
-      {
-        "internalType": "uint256",
-        "name": "reviewId",
-        "type": "uint256"
-      }
-    ],
+    "outputs": [],
     "stateMutability": "nonpayable",
     "type": "function"
   }

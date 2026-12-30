@@ -30,3 +30,35 @@ test('register, then submit a review with a mocked transaction ID', async ({ pag
   await expect(page.getByRole('alert')).toHaveText('This transaction already has a review')
   await expect(page.getByRole('article')).toHaveCount(1)
 })
+
+test('a published review is not reported as failed, and the wallet is locked meanwhile', async ({ page }) => {
+  await page.goto('/')
+  await page.getByLabel('Localnet wallet').selectOption('1')
+  await page.getByLabel('Choose a handle').fill('jordan')
+  await page.getByRole('button', { name: 'Register account' }).click()
+  await expect(page.getByText('Signed in as @jordan')).toBeVisible()
+  await page.getByRole('button', { name: /Brightline Contracting/ }).click()
+
+  // Hold the upload, so the form stays busy until the checks below are done.
+  let release = () => {}
+  const held = new Promise<void>((resolve) => { release = resolve })
+  await page.route('**/api/v1/reviews', async (route) => { await held; await route.continue() })
+  // Listing local accounts happens only when the page refreshes, so this breaks nothing else.
+  await page.route('http://127.0.0.1:18545/', async (route) => {
+    if (route.request().postData()?.includes('eth_accounts')) await route.abort()
+    else await route.continue()
+  })
+
+  await page.getByLabel('Transaction ID').fill('pi_mock_brightline_001')
+  await page.getByLabel('Title').fill('Unfinished job')
+  await page.getByLabel('What went wrong?').fill('The crew left halfway through.')
+  await page.getByRole('button', { name: 'Publish permanently' }).click()
+  await expect(page.getByLabel('Localnet wallet')).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'All businesses' })).toBeDisabled()
+  release()
+
+  await expect(page.getByRole('status')).toHaveText('Your complaint is published.')
+  await expect(page.getByRole('alert')).toContainText('Your change went through, but this page could not update')
+  await expect(page.getByRole('article')).toContainText('Unfinished job')
+  await expect(page.getByLabel('Localnet wallet')).toBeEnabled()
+})

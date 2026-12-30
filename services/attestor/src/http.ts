@@ -1,6 +1,5 @@
 import { createServer, type IncomingMessage, type Server } from 'node:http'
-import type { Deployment } from '@opidex/protocol'
-import { AttestorError } from './errors.ts'
+import { AttestorError, type AttestorErrorCode, type Deployment } from '@opidex/protocol'
 import type { AttestorService } from './service.ts'
 
 const MAX_BODY_BYTES = 64 * 1024
@@ -38,7 +37,7 @@ export function createAttestorServer(service: AttestorService, deployment: Deplo
   })
 }
 
-function failure(status: number, code: string, message: string) {
+function failure(status: number, code: AttestorErrorCode, message: string) {
   return { status, body: { error: { code, message } } }
 }
 

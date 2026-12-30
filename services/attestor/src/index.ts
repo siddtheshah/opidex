@@ -1,5 +1,4 @@
 export * from './arweave-store.ts'
-export * from './errors.ts'
 export * from './http.ts'
 export * from './mock-source.ts'
 export * from './service.ts'

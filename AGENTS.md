@@ -16,7 +16,7 @@ Rules for agents working in `opidex`.
 
 A change that breaks one of these needs a new ADR first.
 
-- Reviews are negative only. Add no star ratings, praise or seller-paid placement.
+- Reviews are negative only. Add no star ratings or seller-paid placement. Ranking will enforce this, not the contract ([ADR 0003](contracts/opidex/adrs/0003-negative-only-through-ranking.md)).
 - One payment allows one review, enforced by the contract.
 - Nobody can edit or delete a review, including the host.
 - Raw transaction IDs and customer details never go on-chain, on Arweave or into logs.

@@ -1,9 +1,5 @@
-import { readFile } from 'node:fs/promises'
-import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { startLocalnet } from './stack.ts'
-
-const ROOT = fileURLToPath(new URL('../..', import.meta.url))
 
 function port(name: string, fallback: number): number {
   const value = Number(process.env[name] || fallback)
@@ -11,16 +7,17 @@ function port(name: string, fallback: number): number {
   return value
 }
 
+// Installed before startup, so an early signal still runs the exit hooks that stop both nodes.
+for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => process.exit(0))
+
+const arweavePort = port('OPIDEX_ARWEAVE_PORT', 1984)
 const localnet = await startLocalnet({
   rpcPort: port('OPIDEX_RPC_PORT', 8545),
-  arweavePort: port('OPIDEX_ARWEAVE_PORT', 1984),
+  arweavePort,
   attestorPort: port('OPIDEX_ATTESTOR_PORT', 8788),
-  arweaveDirectory: resolve(ROOT, process.env.OPIDEX_LOCALNET_DIR || '.localnet', 'arweave'),
+  // One directory per port, so starting a second localnet cannot wipe the first one's reviews.
+  arweaveDirectory: fileURLToPath(new URL(`../../.localnet/arweave-${arweavePort}`, import.meta.url)),
 })
-
-const fixtures = JSON.parse(
-  await readFile(new URL('../../fixtures/localnet/transactions.json', import.meta.url), 'utf8'),
-) as { transactions: { id: string; merchantId: string; status: string }[] }
 
 console.log(`Opidex localnet is ready.
 
@@ -30,13 +27,6 @@ console.log(`Opidex localnet is ready.
   Attestor   ${localnet.attestorUrl}
 
 Mocked transactions:
-${fixtures.transactions.map((t) => `  ${t.id.padEnd(28)} ${t.merchantId.padEnd(22)} ${t.status}`).join('\n')}
+${localnet.transactions.map((t) => `  ${t.id.padEnd(28)} ${t.merchantId.padEnd(22)} ${t.status}`).join('\n')}
 
 Run "npm run dev" in another terminal. Press Ctrl+C here to stop.`)
-
-for (const signal of ['SIGINT', 'SIGTERM'] as const) {
-  process.once(signal, async () => {
-    await localnet.stop()
-    process.exit(0)
-  })
-}

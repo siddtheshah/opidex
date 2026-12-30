@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdir } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 const require = createRequire(import.meta.url)
 
@@ -21,16 +21,12 @@ export async function startAnvil(port = 0): Promise<RunningNode> {
   return startNode(binary, ['--host', '127.0.0.1', '--port', String(port)], /Listening on (\S+)/)
 }
 
-/** Starts arlocal, a local Arweave gateway. Its data directory is wiped on every start. */
-export async function startArlocal(port: number, dataDirectory: string): Promise<RunningNode> {
-  const directory = dirname(dataDirectory)
+/** Starts arlocal, a local Arweave gateway. It wipes `directory` once it knows the port is free. */
+export async function startArlocal(port: number, directory: string): Promise<RunningNode> {
   await mkdir(directory, { recursive: true })
-  const script = `
-    const { default: ArLocal } = await import(${JSON.stringify(import.meta.resolve('arlocal'))})
-    await new (ArLocal.default ?? ArLocal)(${port}, false, ${JSON.stringify(dataDirectory)}).start()
-    console.log('Listening on 127.0.0.1:${port}')`
+  const script = fileURLToPath(new URL('./arlocal-node.ts', import.meta.url))
   // arlocal writes a log file to its working directory, so keep that out of the repository root.
-  return startNode(process.execPath, ['--input-type=module', '-e', script], /Listening on (\S+)/, directory)
+  return startNode(process.execPath, [script, String(port), directory], /Listening on (\S+)/, directory)
 }
 
 async function startNode(command: string, args: string[], ready: RegExp, cwd?: string): Promise<RunningNode> {

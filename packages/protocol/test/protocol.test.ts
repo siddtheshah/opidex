@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import test from 'node:test'
 import {
   arweaveIdFromHex,
@@ -8,6 +11,7 @@ import {
   encodeReviewDocument,
   entityIdFor,
   hashContent,
+  OpidexClient,
   parseReviewDocument,
   paymentKeyFor,
   REVIEW_LIMITS,
@@ -59,4 +63,14 @@ test('Arweave IDs survive the trip through bytes32', () => {
 test('currency codes are three uppercase letters', () => {
   assert.equal(decodeCurrency(encodeCurrency('USD')), 'USD')
   assert.throws(() => encodeCurrency('usd'), { message: /Invalid currency code/ })
+})
+
+test('a stopped attestor behind a proxy gives a clear error', async (t) => {
+  const proxy = createServer((_request, response) => response.writeHead(502).end()).listen(0, '127.0.0.1')
+  await once(proxy, 'listening')
+  t.after(() => { proxy.closeAllConnections(); proxy.close() })
+  await assert.rejects(OpidexClient.connect(`http://127.0.0.1:${(proxy.address() as AddressInfo).port}`), {
+    code: 'UNAVAILABLE',
+    message: 'The attestor is not available (HTTP 502)',
+  })
 })

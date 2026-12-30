@@ -1,20 +1,27 @@
 import { once } from 'node:events'
+import { readFile } from 'node:fs/promises'
 import { createServer, type AddressInfo } from 'node:net'
-import { fileURLToPath } from 'node:url'
-import { ArweaveStore, AttestorService, createAttestorServer, MockPaymentSource } from '@opidex/attestor'
+import {
+  ArweaveStore,
+  AttestorService,
+  createAttestorServer,
+  MockPaymentSource,
+  type Merchant,
+  type SourceTransaction,
+} from '@opidex/attestor'
 import { compileOpidex } from '@opidex/contracts/compile'
 import { entityIdFor, OpidexClient, type Deployment } from '@opidex/protocol'
 import { createPublicClient, createWalletClient, http } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { startAnvil, startArlocal, type RunningNode } from './processes.ts'
 
-const FIXTURES = fileURLToPath(new URL('../../fixtures/localnet/transactions.json', import.meta.url))
+const FIXTURES = new URL('../../fixtures/localnet/transactions.json', import.meta.url)
 
 export interface Localnet {
   deployment: Deployment
   attestorUrl: string
   client: OpidexClient
-  source: MockPaymentSource
+  transactions: SourceTransaction[]
   stop(): Promise<void>
 }
 
@@ -22,6 +29,7 @@ export interface LocalnetOptions {
   rpcPort: number
   arweavePort: number
   attestorPort: number
+  /** Wiped on start, so localnets that run at the same time need different directories. */
   arweaveDirectory: string
 }
 
@@ -64,7 +72,11 @@ export async function startLocalnet(options: LocalnetOptions): Promise<Localnet>
       rpcUrl: anvil.url,
       arweaveUrl: arlocal.url,
     }
-    const source = await MockPaymentSource.fromFile(FIXTURES)
+    const { merchants, transactions } = JSON.parse(await readFile(FIXTURES, 'utf8')) as {
+      merchants: Merchant[]
+      transactions: SourceTransaction[]
+    }
+    const source = new MockPaymentSource(merchants, transactions)
     const service = new AttestorService({
       signer,
       chainId: deployment.chainId,
@@ -84,10 +96,10 @@ export async function startLocalnet(options: LocalnetOptions): Promise<Localnet>
     const attestorUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 
     const client = await OpidexClient.connect(attestorUrl)
-    for (const merchant of (await source.listMerchants()).slice(0, 2)) {
+    for (const merchant of merchants.slice(0, 2)) {
       await client.openEntity(deployer, entityIdFor(source.name, merchant.id))
     }
-    return { deployment, attestorUrl, client, source, stop }
+    return { deployment, attestorUrl, client, transactions, stop }
   } catch (error) {
     await stop()
     throw error

@@ -1,8 +1,7 @@
-import { readFile } from 'node:fs/promises'
 import { ProofType } from '@opidex/protocol'
 import type { Merchant, PaymentSource, SourceTransaction } from './types.ts'
 
-/** Serves transactions from a fixture file. Reviews it backs are labeled as mocked on-chain. */
+/** Serves fixture transactions. Reviews it backs are labeled as mocked on-chain. */
 export class MockPaymentSource implements PaymentSource {
   readonly name = 'mock'
   readonly proofType = ProofType.MockTransaction
@@ -17,14 +16,6 @@ export class MockPaymentSource implements PaymentSource {
     this.#merchants = merchants
     this.#transactions = new Map(transactions.map((transaction) => [transaction.id, transaction]))
     if (this.#transactions.size !== transactions.length) throw new Error('Duplicate transaction ID in fixtures')
-  }
-
-  static async fromFile(path: string): Promise<MockPaymentSource> {
-    const { merchants, transactions } = JSON.parse(await readFile(path, 'utf8')) as {
-      merchants: Merchant[]
-      transactions: SourceTransaction[]
-    }
-    return new MockPaymentSource(merchants, transactions)
   }
 
   async listMerchants(): Promise<readonly Merchant[]> {
