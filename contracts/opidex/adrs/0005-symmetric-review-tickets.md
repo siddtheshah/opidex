@@ -33,15 +33,22 @@ If accepted, this changes the product invariant "one payment allows one review" 
 
 ### Reviews are sealed until the deadline
 
-Each side posts its review without seeing the other's, or gives up its chance.
+Each side decides whether to post without seeing the other's review, or gives up its chance. Both sides have the same deadline: 60 days after the payment, rounded up to the end of that week so that many payments share it.
 
-1. Every payment has one review deadline, a fixed time after the payment date. It is the same for both sides.
-2. Until then, either side can post a sealed review. It is encrypted and cannot be changed or withdrawn.
-3. At the deadline, all sealed reviews of that payment open together and any unused ticket expires.
+Every review is negative, so knowing that one was posted is almost as good as reading it. Posting is therefore split into two steps that nobody can connect before the deadline:
 
-- **Opening does not depend on the author.** The text is encrypted to the deadline with a public timelock network such as drand, which releases the key at that time. Anyone can then open the review, so an author cannot abandon it or trade its withdrawal for a favor.
-- **A sealed review does not show that it exists for a payment.** Every review is negative, so knowing about one is almost as good as reading it. The payment, both parties and the ticket proof are sealed with the text. The entry must not come from an address known to belong to the author.
-- **Tickets are checked at opening.** If one side sealed several reviews for the same payment, the first valid one counts. Entries that do not decrypt or have no valid ticket are ignored.
+| Step | When | What others see |
+| --- | --- | --- |
+| **Placeholder** | Routinely, for every payment the app can prove | Someone may review some payment due that week |
+| **Sealed entry** | Only if the user goes ahead, any time before the deadline | One of that week's placeholders was used, but not which |
+
+1. **Placeholder.** The app proves the ticket and records a hidden reference to a review that may never be written. It does this whether or not the user is unhappy. It does not show the payment or the parties.
+2. **Sealed entry.** To post, the user proves that they hold one of the week's unused placeholders without showing which. The contract accepts one entry per placeholder. The entry cannot be changed or withdrawn, and is sent through a relay so that the sending address does not identify the author.
+3. **Opening.** At the deadline, all of the week's entries open together. Each one then shows its payment, parties and text. Unused placeholders expire without revealing their payment.
+
+- **Opening does not depend on the author.** Entries are encrypted to the deadline with a public timelock network such as drand, which releases the key at that time. Anyone can then open them, so an author cannot read the other review first and keep their own closed.
+- **Blank entries hide the number of reviews.** For a placeholder the user leaves unused, the app sends a blank entry at a random time before the deadline. It looks the same as a review until it opens, and then shows only that it was blank.
+- **Unreadable entries are ignored** and use up their placeholder.
 - **There is no early opening**, even when both sides have posted, because that would reveal that both had.
 
 ### Profiles belong to addresses
@@ -86,12 +93,16 @@ Unconfirmed reviews are published with a label, but do not count in totals or ra
 - **Attach reviews to accounts**: a party could drop its reviews by changing accounts.
 - **Publish reviews immediately**: warns others sooner, but lets the second side answer in anger or stay silent out of fear.
 - **Open as soon as both sides have posted**: faster, but each side could post just to find out whether the other had.
+- **One sealed entry, with no placeholder**: simpler, but posting would itself announce a complaint.
+- **Placeholder only when the user wants to review**: has the same problem one step earlier.
 - **Author opens the review**: needs no timelock network, but an author could read the other review first and then keep their own closed.
 - **Count every review**: a stranger could damage any address for the price of a small payment.
 
 ## Threats and limits
 
 - **Retaliation**: sealing stops a seller from answering a review it has seen. It does not stop a seller that expects a complaint, or was threatened with one, from posting first. Retaliation outside Opidex is still possible.
+- **Few users**: hiding works only in a crowd. If a week has few placeholders, or mostly unhappy customers use the app, a seller can guess who posted. Early on, the app must warn users about this.
+- **Network traces**: a relay sees who sends entries and when. Users need a choice of relays, and the app must not send an entry at the moment it is written.
 - **Late warnings**: nobody sees a complaint until the deadline, so a dishonest seller can keep finding customers in the meantime.
 - **Late problems**: faults that appear after the deadline cannot be reviewed.
 - **Timelock network**: if enough of its operators cooperate, they can open reviews early. If it shuts down, sealed reviews may never open.
@@ -108,14 +119,15 @@ Unconfirmed reviews are published with a label, but do not count in totals or ra
 
 1. **Naming the business**: a Stripe receipt is sent to the customer, so it should prove the customer's address. It may show only a support email for the business, which the business can type freely. That could direct reviews at someone else. The receipt must prove an identity Stripe controls, such as the Stripe account ID. A business profile would then use that ID, and claiming it would need proof of controlling the account.
 2. **Proof for the seller**: the seller does not receive the customer's receipt. It needs its own signed evidence that contains the customer's address and the same payment ID.
-3. **Hidden entries**: sealing must hide the payment, the parties and the sender while still allowing the ticket to be checked at opening. Paying for the transaction must not identify the author.
+3. **Hidden posting**: a prototype must show that placeholders and entries cannot be connected before the deadline, and that the proofs run in an ordinary browser. Someone must pay the relay without identifying the author.
 4. **Shared hash key**: computing an ID and checking it inside the email proof must work in an ordinary browser.
 5. **Legal review**: a lawyer must approve permanent reviews of private people before this is built.
 6. **ADR 0004**: its own blockers apply here too.
 
 ## Open questions
 
-- How long after payment is the deadline? It must leave time for problems to appear without delaying warnings too long. Services paid in advance may need longer.
+- Is 60 days long enough for services paid in advance?
+- How many placeholders does a week need before posting is safely hidden? Should the app hold back or warn below that number?
 - Should reviews of customers be public, or visible only to someone who already knows the address?
 - How can a complaint about an unconfirmed on-chain seller count? A minimum payment or burned fee would make abuse expensive, but not impossible.
 - How does the reviewed party learn about an unclaimed profile, given that Opidex does not hold its email address?
@@ -124,6 +136,7 @@ Unconfirmed reviews are published with a label, but do not count in totals or ra
 
 - Opidex would cover both sides of a trade. The product description, invariants and ranking must say so.
 - Every review is delayed until its deadline, including when the other side never joins. Payments older than the deadline cannot be reviewed.
-- The contract must accept sealed entries, track tickets by side when they open, open profiles without an attested name, and store claims and confirmations. This needs a new deployment.
+- The app must record placeholders and send blank entries for payments nobody complains about, which costs gas for each one.
+- The contract must record placeholders and sealed entries, track tickets by side, open profiles without an attested name, and store claims and confirmations. This needs a new deployment.
 - The key operators are a new trusted group. They cannot write, change or remove reviews, but they can block new email profiles.
 - Reviews of customers through Stripe will often be unconfirmed, so they will carry less weight than reviews of businesses.
