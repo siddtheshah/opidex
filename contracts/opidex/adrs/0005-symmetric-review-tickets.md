@@ -25,11 +25,24 @@ A **ticket** is the right to review one payment. Each proven payment creates two
 | Payee's | Account linked to the payee's address | Payer |
 
 - The contract marks tickets as used by payment key and side, so neither side can use up the other's.
-- Both tickets follow the same rules: one permanent, negative review, with the same time limit if there is one.
+- Both tickets follow the same rules: one permanent, negative review, with the same deadline.
 - A payment with the same party on both sides creates no tickets.
 - Reviewed volume is counted separately for reviews received as payer and as payee.
 
 If accepted, this changes the product invariant "one payment allows one review" to "one payment allows one review **from each side**".
+
+### Reviews are sealed until the deadline
+
+Each side posts its review without seeing the other's, or gives up its chance.
+
+1. Every payment has one review deadline, a fixed time after the payment date. It is the same for both sides.
+2. Until then, either side can post a sealed review. It is encrypted and cannot be changed or withdrawn.
+3. At the deadline, all sealed reviews of that payment open together and any unused ticket expires.
+
+- **Opening does not depend on the author.** The text is encrypted to the deadline with a public timelock network such as drand, which releases the key at that time. Anyone can then open the review, so an author cannot abandon it or trade its withdrawal for a favor.
+- **A sealed review does not show that it exists for a payment.** Every review is negative, so knowing about one is almost as good as reading it. The payment, both parties and the ticket proof are sealed with the text. The entry must not come from an address known to belong to the author.
+- **Tickets are checked at opening.** If one side sealed several reviews for the same payment, the first valid one counts. Entries that do not decrypt or have no valid ticket are ignored.
+- **There is no early opening**, even when both sides have posted, because that would reveal that both had.
 
 ### Profiles belong to addresses
 
@@ -42,7 +55,7 @@ The same email address must always give the same ID, or its reviews could not be
 
 ### Unclaimed profiles
 
-1. The first review of an address opens its profile automatically. The reviewed party does not need an account, and its consent is not required.
+1. The first review of an address to be opened creates its profile automatically. The reviewed party does not need an account, and its consent is not required.
 2. The profile is marked **Unclaimed**. It never shows the email address. It shows a name only if the payment proof contains a business name, and never shows a private person's name.
 3. The owner claims it by linking the address to an Opidex account, as in ADR 0004. For a wallet, both the wallet and the account sign.
 4. Claiming connects existing and future reviews to the account. It also lets the owner use their own tickets.
@@ -71,11 +84,17 @@ Unconfirmed reviews are published with a label, but do not count in totals or ra
 - **Plain hash of the email address**: needs no operators, but exposes addresses to guessing. That conflicts with keeping customer details off-chain.
 - **A different salted hash for each review**: the most private, but reviews of one address could not be grouped before it is claimed, and the owner could leave some out.
 - **Attach reviews to accounts**: a party could drop its reviews by changing accounts.
+- **Publish reviews immediately**: warns others sooner, but lets the second side answer in anger or stay silent out of fear.
+- **Open as soon as both sides have posted**: faster, but each side could post just to find out whether the other had.
+- **Author opens the review**: needs no timelock network, but an author could read the other review first and then keep their own closed.
 - **Count every review**: a stranger could damage any address for the price of a small payment.
 
 ## Threats and limits
 
-- **Retaliation**: a customer may stay silent because the seller can answer with a permanent review. This works against the purpose of Opidex and is the main risk of this ADR.
+- **Retaliation**: sealing stops a seller from answering a review it has seen. It does not stop a seller that expects a complaint, or was threatened with one, from posting first. Retaliation outside Opidex is still possible.
+- **Late warnings**: nobody sees a complaint until the deadline, so a dishonest seller can keep finding customers in the meantime.
+- **Late problems**: faults that appear after the deadline cannot be reviewed.
+- **Timelock network**: if enough of its operators cooperate, they can open reviews early. If it shuts down, sealed reviews may never open.
 - **Private people**: an unclaimed profile is a permanent record about someone who never agreed to it. Privacy, defamation and consumer reporting law may apply, and a hash of an email address may still be personal data.
 - **Guessing**: anyone who knows an address can ask the operators for its ID and see its reviews. This is how lookup works, but it needs rate limits. If the key leaks, every address can be tested by guessing.
 - **Operators**: if too many go offline, new email profiles and links stop. The key cannot be replaced without changing every ID.
@@ -89,13 +108,14 @@ Unconfirmed reviews are published with a label, but do not count in totals or ra
 
 1. **Naming the business**: a Stripe receipt is sent to the customer, so it should prove the customer's address. It may show only a support email for the business, which the business can type freely. That could direct reviews at someone else. The receipt must prove an identity Stripe controls, such as the Stripe account ID. A business profile would then use that ID, and claiming it would need proof of controlling the account.
 2. **Proof for the seller**: the seller does not receive the customer's receipt. It needs its own signed evidence that contains the customer's address and the same payment ID.
-3. **Shared hash key**: computing an ID and checking it inside the email proof must work in an ordinary browser.
-4. **Legal review**: a lawyer must approve permanent reviews of private people before this is built.
-5. **ADR 0004**: its own blockers apply here too.
+3. **Hidden entries**: sealing must hide the payment, the parties and the sender while still allowing the ticket to be checked at opening. Paying for the transaction must not identify the author.
+4. **Shared hash key**: computing an ID and checking it inside the email proof must work in an ordinary browser.
+5. **Legal review**: a lawyer must approve permanent reviews of private people before this is built.
+6. **ADR 0004**: its own blockers apply here too.
 
 ## Open questions
 
-- **Retaliation**: should both reviews stay sealed until both are written or the time limit passes? This is the recommended direction, but it delays warnings to other customers, and someone must be able to open a sealed review if its author does not.
+- How long after payment is the deadline? It must leave time for problems to appear without delaying warnings too long. Services paid in advance may need longer.
 - Should reviews of customers be public, or visible only to someone who already knows the address?
 - How can a complaint about an unconfirmed on-chain seller count? A minimum payment or burned fee would make abuse expensive, but not impossible.
 - How does the reviewed party learn about an unclaimed profile, given that Opidex does not hold its email address?
@@ -103,6 +123,7 @@ Unconfirmed reviews are published with a label, but do not count in totals or ra
 ## Consequences
 
 - Opidex would cover both sides of a trade. The product description, invariants and ranking must say so.
-- The contract must track tickets by side, open profiles without an attested name, and store claims and confirmations. This needs a new deployment.
+- Every review is delayed until its deadline, including when the other side never joins. Payments older than the deadline cannot be reviewed.
+- The contract must accept sealed entries, track tickets by side when they open, open profiles without an attested name, and store claims and confirmations. This needs a new deployment.
 - The key operators are a new trusted group. They cannot write, change or remove reviews, but they can block new email profiles.
 - Reviews of customers through Stripe will often be unconfirmed, so they will carry less weight than reviews of businesses.

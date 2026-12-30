@@ -11,7 +11,8 @@ These need a human answer. Tasks that depend on one name it.
 - [ ] **Production network**: Ethereum mainnet or an L2 such as Base.
 - [ ] **Seller replies**: may a business answer a review, and where is the answer stored?
 - [ ] **Signing keys**: who approves changes to the list of email signing keys, and with how much notice? See [ADR 0004](contracts/opidex/adrs/0004-linked-transaction-accounts.md).
-- [ ] **Reviews of customers**: may a business review a private person, and who can see it? How is retaliation limited? See [ADR 0005](contracts/opidex/adrs/0005-symmetric-review-tickets.md).
+- [ ] **Reviews of customers**: may a business review a private person, and who can see it? See [ADR 0005](contracts/opidex/adrs/0005-symmetric-review-tickets.md).
+- [ ] **Review deadline**: how long after a payment do both sides have to post their sealed reviews? See [ADR 0005](contracts/opidex/adrs/0005-symmetric-review-tickets.md).
 
 ## Localnet proof of concept
 
@@ -67,9 +68,10 @@ Each side of a payment can review the other, even if the other has not joined. F
 
 - [ ] Using a real Stripe payment, record what the receipt proves about the business, and which signed evidence the seller holds that names the customer and the same payment ID.
 - [ ] Prototype the shared-key email hash. Check that the operators never see the address and that the result can be verified inside the email proof.
-- [ ] Specify sealed reviews as protection against retaliation, including who opens a review its author abandons.
+- [ ] Prototype sealed reviews with a timelock network. Check that an entry does not reveal its payment, parties or author, and that anyone can open it at the deadline.
+- [ ] Add sealed reviews to the contract and client. Test late, duplicate, unreadable and ticketless entries. *Needs: Review deadline.*
 - [ ] Track used tickets by payment and side in the contract. Test that neither side can use up the other's ticket.
-- [ ] Open unclaimed profiles on the first review, and let the owner of the address claim them. Test that claiming, unlinking and expiry keep every review.
+- [ ] Create unclaimed profiles when the first review opens, and let the owner of the address claim them. Test that claiming, unlinking and expiry keep every review.
 - [ ] Label reviews of unconfirmed parties, and leave them out of totals and rankings until the party accepts the payment.
 
 ## Entity profiles and volume
