@@ -1,59 +1,99 @@
-# ADR 0004: Two-way links between Opidex accounts and transaction accounts
+# ADR 0004: Email links between Opidex accounts and payments
 
 ## Status
 
-Proposed, 2026-12-30. Adds to [ADR 0002](0002-payment-attestations.md), which still governs one-sided proof.
+Draft, proposed 2026-12-30. Not ready to accept: see [Blockers](#blockers). If accepted, it replaces the attestor in [ADR 0002](0002-payment-attestations.md) for Stripe payments.
 
 ## Context
 
-A customer must be able to review a business that does not cooperate. When a business does cooperate, it should know before the sale which Opidex account will receive the review ticket, and that no other account can claim it.
+- A customer must be able to review a business that does not cooperate.
+- A cooperating business should know before the sale which Opidex account will get the review ticket. A **ticket** is the right to review one payment.
+- The chain is the backend. No Opidex server should have to be trusted.
 
-Today an account is only an address and a handle, and the attestor signs for whichever reviewer the request names.
+Stripe has no customer-owned record that merchants share. Customer records and their metadata belong to each merchant. The customer's email address does reach every merchant that asks for it, so it can connect an Opidex account to a payment:
+
+**Opidex account ↔ email address ↔ payment**
+
+Email has no profile field where an owner could publish a backlink. Mail providers do sign outgoing messages with DKIM, and a contract can check that signature through a zero-knowledge proof.
 
 ## Decision
 
-Link accounts, not individual transactions. Payments carry no Opidex data.
+### Linking an email address
 
-- A **transaction account** is the account that pays: a Stripe customer at one merchant, or a wallet for on-chain payments. One Opidex account can link many.
-- A link is active only when both sides name each other:
+1. The user sends an email that names their Opidex handle and a one-time value from the contract. Their provider signs it.
+2. The browser turns the received copy into a zero-knowledge proof.
+3. The Opidex account submits the proof. The contract checks it and records the link.
 
-| Side | Stripe customer | On-chain wallet |
-| --- | --- | --- |
-| Opidex account names the transaction account | Signed by the Opidex account | Signed by the Opidex account |
-| Transaction account names the Opidex account | The merchant writes the Opidex account to the customer's metadata | Signed by the wallet |
+One transaction carries both directions:
 
-- A Stripe link also needs the customer to confirm a code sent to their email address. The merchant controls the metadata, so metadata alone does not prove the customer's consent.
-- A transaction account has at most one active link. Links have start and end times, and a change affects only later payments.
-- A **review ticket** is the right to review one payment. It belongs to the account that was linked when the payment was made. The attestor signs for that account only, whichever proof is presented.
-- For a Stripe payment to use a link, it must name the linked customer and the confirmed email address.
-- The merchant can check that a link is active before charging.
-- A payment without an active link uses one-sided proof, such as a Stripe receipt. The merchant is not involved.
-- Both routes use the same payment key, so a payment still allows one review. The review shows which route was used.
-- Opidex keeps its own dated record of each link. Later metadata edits cannot move a ticket. Raw customer IDs and email addresses stay off-chain, and any public link record uses a keyed hash.
+| Direction | Evidence |
+| --- | --- |
+| Account → email | The account's transaction contains a salted hash of the address |
+| Email → account | The proof shows that the same address sent a message naming the account |
+
+- The address itself never goes on-chain.
+- An account can link several addresses. Either side can end a link, and links expire unless renewed.
+- An optional relay can receive the email and create the proof. It sees the address, but cannot forge a link. Users can always do this without it.
+
+### Naming the account in a payment
+
+A customer can add their handle to the address they give at checkout, such as `alice+opx-alice_r@example.com`. Providers that support tags deliver it to `alice@example.com`. The merchant sees which account the payment names, and nothing else in the checkout changes.
+
+### Claiming a ticket
+
+The customer proves that Stripe signed a receipt sent to their linked address. The proof reveals the business, amount, currency, date, payment key and any Opidex tag, but not the address.
+
+- **Tagged payment**: the ticket goes to the account in the tag, if that account is linked to the same address.
+- **No tag, or a tag that doesn't match a linked account**: any account linked to that address can claim it.
+- An address may be linked after the payment, so people can join because of a bad purchase.
+- Each payment allows one review, whichever route is used.
+
+A cooperating merchant can also issue a ticket on-chain from its own account, without a receipt. Reviews show which kind of proof they used.
+
+### Signing keys
+
+The contract needs the current DKIM keys of Stripe and each mail provider. A registry holds them. Changes need several independent signers and a public delay, and cannot affect existing reviews.
 
 ## Alternatives
 
-- **Account IDs in each payment's metadata**: every checkout would have to change, and a payment without them would have no owner.
-- **A link declared by one side**: a merchant could assign a customer's ticket to its own account, or a user could claim someone else's customer record.
-- **Cooperating merchants only**: businesses could avoid reviews by not taking part.
+- **A code sent by Opidex**: simpler, but everyone must trust the server that checks it.
+- **A link clicked in an email from Opidex**: the message carries Opidex's signature, not the user's, so it has the same problem.
+- **Proving a logged-in web page (zkTLS)**: usually relies on a third party to witness the session.
+- **Reading the user's inbox**: gives Opidex far more private data than it needs.
+- **Opidex account in Stripe customer metadata**: controlled by the merchant and repeated for every merchant. This was the first draft of this ADR.
+- **An unsalted hash of the address**: would allow only one account per address, but anyone could test guessed addresses against it.
 
 ## Threats and limits
 
-- **Refusing to link**: a merchant can decline or remove a link. The customer keeps one-sided proof for later payments, and tickets already earned do not change.
-- **Stealing a ticket**: a merchant could link a customer record to its own account under its own email address. The payment would then lack the real customer's address, and they would get no Stripe receipt. How they dispute this is undecided.
-- **Screening customers**: a linked merchant knows the customer's Opidex account and can read its public reviews before selling. Linking must be optional and say this clearly.
-- **First purchase**: a Stripe customer ID belongs to one merchant, so the link must be made once per merchant, before payment. Guest payments use one-sided proof.
-- **Self-reviews**: a merchant can still pay itself from an account it controls.
+- **Providers**: a mail provider can forge messages from its own users, and Stripe can forge receipts.
+- **Key registry**: a false key allows fake links and reviews. A late update blocks new ones. A leaked old key could be used to forge old receipts.
+- **Several accounts per address**: the salt hides this. Without a tag, the owner of an address can choose which of their accounts claims a ticket.
+- **Wrong tag**: whoever types the address chooses the tag. The customer can see it on the receipt.
+- **Tag support**: some checkouts reject or remove tags, and some providers do not support them.
+- **Screening customers**: a tag shows the merchant the customer's handle and public reviews. Tags are optional, and the app must explain this.
+- **Payer and email owner**: the ticket goes to the owner of the email address, who may not be the cardholder.
+- **Missing receipts**: merchants can turn receipts off or send them from their own domain. Those customers have no one-sided proof under this ADR.
+- **Self-reviews**: a merchant can still pay itself.
+
+## Blockers
+
+Each of these could change the decision.
+
+1. **Resent receipts**: a merchant may be able to send a receipt to its own address and use up the customer's ticket. A resent copy must be distinguishable from the original, or receipts are not safe proof.
+2. **Payment identifier**: the signed part of a receipt must contain a stable payment ID. Otherwise one payment could be reviewed twice.
+3. **Signed recipient**: the signature must cover the recipient address, with its tag intact.
+4. **Duplicate and hostile tickets**: a merchant's ticket and a receipt for the same payment must count once, and a merchant must not be able to use up its customer's ticket.
+5. **Proof speed**: proofs must run in an ordinary browser. If they need a server, it would see the user's email.
+
+## Open questions
+
+- Who signs key registry changes, and how long is the delay?
+- How long do links last before renewal?
+- Do providers sign messages that users send to themselves? If not, linking without the relay needs a second inbox.
 
 ## Consequences
 
-- Accounts need separate link records. comfi's `UserAccount` and `WalletLink` are a model, but they run on Solana.
-- Merchants need an integration that can write customer metadata, so read-only Stripe access is not enough for linking.
-- The attestor must look up links by payment date before it signs.
-- One-sided proof still has to be built. Links do not replace it.
-
-## To confirm before acceptance
-
-- That Stripe customer IDs are unique to one merchant account, and which permission a Stripe App needs to write customer metadata.
-- Whether links are recorded on-chain or held by the attestor. On-chain links can be checked by anyone, but reveal how many accounts a reviewer has linked.
-- How a customer disputes a ticket given to the wrong account.
+- Stripe reviews no longer depend on an attestor. The mocked attestor stays for localnet.
+- The contract needs link records, proof checking and the key registry, so it must be deployed again. [ADR 0001](0001-ethereum-and-arweave.md) allows no owner, so the registry's limited authority changes the trust model.
+- Checking a proof costs more gas than checking a signature, which matters when choosing the production network.
+- On-chain payments need no email. The paying wallet signs the link itself.
