@@ -12,6 +12,7 @@ These need a human answer. Tasks that depend on one name it.
 - [ ] **Seller replies**: may a business answer a review, and where is the answer stored?
 - [ ] **Signing keys**: who approves changes to the list of email signing keys, and with how much notice? See [ADR 0004](contracts/opidex/adrs/0004-linked-transaction-accounts.md).
 - [ ] **Reviews of customers**: may a business review a private person, and who can see it? See [ADR 0005](contracts/opidex/adrs/0005-symmetric-review-tickets.md).
+- [ ] **Posting fees**: what does it cost to publish volume, and is it the same for card and on-chain payments? See [ADR 0006](contracts/opidex/adrs/0006-privacy-and-anonymity.md).
 
 ## Localnet proof of concept
 
@@ -43,7 +44,7 @@ The biggest unknown is whether a Stripe receipt proves the merchant, amount and 
 - [ ] Handle receipts sent from a merchant's own domain, or not sent at all. Label weaker proof separately.
 - [ ] Apply the refund decision, including payments refunded after a review is posted. *Needs: Refunds.*
 - [ ] Prototype checking receipts in a zero-knowledge proof, to remove the trusted attestor.
-- [ ] Add on-chain payments as a source, with a burned fee to make fake volume expensive. Label them separately from card payments.
+- [ ] Add on-chain payments as a source. Label them separately from card payments.
 
 ## Email links and review tickets
 
@@ -84,6 +85,7 @@ Businesses can publish totals, but a person's spending must never become traceab
 - [ ] Limit opened reviews to the details ADR 0006 allows. Test that outsiders cannot recover the payment ID, exact amount, exact date, email address or author, including from volume totals.
 - [ ] Add author codes, and test that one author's reviews of different profiles cannot be connected.
 - [ ] Replace the handle in checkout tags with a different code for each seller.
+- [ ] Charge a burned fee for publishing volume, and leave out refunded payments. Work out what it costs to fake a given complaint rate. *Needs: Posting fees.*
 - [ ] Back up payment proofs with encryption that only the user can open.
 
 ## Entity profiles and volume
