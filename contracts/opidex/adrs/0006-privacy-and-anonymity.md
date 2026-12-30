@@ -2,7 +2,7 @@
 
 ## Status
 
-Draft, proposed 2026-12-30. Not ready to accept: see [Blockers](#blockers). It sets the privacy rules for [ADR 0004](0004-linked-transaction-accounts.md) and [ADR 0005](0005-symmetric-review-tickets.md), which are also drafts. Where they differ, this ADR applies.
+Proposed, 2026-12-30. The project owner has agreed the direction, including hidden handles, author codes and fees on volume only. It can be accepted once its [blockers](#blockers) are cleared. It sets the privacy rules for [ADR 0004](0004-linked-transaction-accounts.md) and [ADR 0005](0005-symmetric-review-tickets.md), which are still drafts. Where they differ, this ADR applies.
 
 ## Context
 
