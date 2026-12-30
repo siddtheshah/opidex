@@ -11,6 +11,7 @@ These need a human answer. Tasks that depend on one name it.
 - [ ] **Production network**: Ethereum mainnet or an L2 such as Base.
 - [ ] **Seller replies**: may a business answer a review, and where is the answer stored?
 - [ ] **Signing keys**: who approves changes to the list of email signing keys, and with how much notice? See [ADR 0004](contracts/opidex/adrs/0004-linked-transaction-accounts.md).
+- [ ] **Reviews of customers**: may a business review a private person, and who can see it? How is retaliation limited? See [ADR 0005](contracts/opidex/adrs/0005-symmetric-review-tickets.md).
 
 ## Localnet proof of concept
 
@@ -59,6 +60,17 @@ An email address connects an Opidex account to its payments, without a trusted s
 - [ ] Link on-chain wallets to an Opidex account with a signature from each.
 - [ ] Show on each review which kind of proof it used.
 - [ ] Before customers use a tagged address, tell them that the merchant will see their handle and reviews.
+
+## Tickets for both sides
+
+Each side of a payment can review the other, even if the other has not joined. Follow the draft [ADR 0005](contracts/opidex/adrs/0005-symmetric-review-tickets.md). Clear its blockers before building the contract. *All need: Reviews of customers.*
+
+- [ ] Using a real Stripe payment, record what the receipt proves about the business, and which signed evidence the seller holds that names the customer and the same payment ID.
+- [ ] Prototype the shared-key email hash. Check that the operators never see the address and that the result can be verified inside the email proof.
+- [ ] Specify sealed reviews as protection against retaliation, including who opens a review its author abandons.
+- [ ] Track used tickets by payment and side in the contract. Test that neither side can use up the other's ticket.
+- [ ] Open unclaimed profiles on the first review, and let the owner of the address claim them. Test that claiming, unlinking and expiry keep every review.
+- [ ] Label reviews of unconfirmed parties, and leave them out of totals and rankings until the party accepts the payment.
 
 ## Entity profiles and volume
 
