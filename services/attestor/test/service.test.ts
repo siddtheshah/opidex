@@ -1,0 +1,140 @@
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import type { AddressInfo } from 'node:net'
+import test from 'node:test'
+import {
+  attestationDomain,
+  attestationTypes,
+  encodeReviewDocument,
+  entityIdFor,
+  paymentFromJson,
+  paymentKeyFor,
+  ProofType,
+  type AttestedPayment,
+} from '@opidex/protocol'
+import { verifyTypedData, type Address } from 'viem'
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
+import { AttestorService, createAttestorServer, MockPaymentSource, type SourceTransaction } from '../src/index.ts'
+
+const signer = privateKeyToAccount(generatePrivateKey())
+const reviewer = privateKeyToAccount(generatePrivateKey()).address
+const contract: Address = `0x${'11'.repeat(20)}`
+const chainId = 31337
+const entityId = entityIdFor('mock', 'acct_1')
+const START = Date.parse('2026-12-01T00:00:00Z')
+
+const paid: SourceTransaction = {
+  id: 'pi_1', merchantId: 'acct_1', amount: 128000, currency: 'USD', paidAt: '2026-11-14T16:20:00Z', status: 'succeeded',
+}
+
+function setup() {
+  const stored: Uint8Array[] = []
+  const clock = { now: START }
+  const service = new AttestorService({
+    signer, chainId, contract,
+    source: new MockPaymentSource(
+      [{ id: 'acct_1', name: 'Northwind Movers' }, { id: 'acct_2', name: 'Brightline' }],
+      [paid, { ...paid, id: 'pi_pending', status: 'pending' }, { ...paid, id: 'pi_failed', status: 'failed' }],
+    ),
+    store: { store: async (content) => { stored.push(content); return 'a'.repeat(43) } },
+    now: () => clock.now,
+  })
+  return { service, stored, clock }
+}
+
+const documentFor = ({ payment }: AttestedPayment) => ({
+  schema: 'opidex-review/1' as const,
+  entityId: payment.entityId,
+  paymentKey: payment.paymentKey,
+  title: 'Never arrived',
+  body: 'The movers did not show up.',
+})
+
+test('attests a settled transaction to one reviewer', async () => {
+  const { service } = setup()
+  const { payment, signature } = await service.attestPayment({ transactionId: ' pi_1 ', entityId, reviewer })
+  assert.equal(payment.paymentKey, paymentKeyFor('mock', 'pi_1'))
+  assert.equal(payment.reviewer, reviewer)
+  assert.equal(payment.amount, '128000')
+  assert.equal(payment.proofType, ProofType.MockTransaction)
+  assert.equal(Number(payment.expiresAt), START / 1000 + 900)
+  assert.ok(!JSON.stringify(payment).includes('pi_1'))
+  assert.ok(
+    await verifyTypedData({
+      address: signer.address,
+      domain: attestationDomain(chainId, contract),
+      types: attestationTypes,
+      primaryType: 'Payment',
+      message: paymentFromJson(payment),
+      signature,
+    }),
+  )
+})
+
+test('refuses unknown, unsettled and mismatched transactions', async () => {
+  const { service } = setup()
+  const attest = (overrides: object) => service.attestPayment({ transactionId: 'pi_1', entityId, reviewer, ...overrides })
+  await assert.rejects(attest({ transactionId: 'pi_missing' }), { code: 'TRANSACTION_NOT_FOUND' })
+  await assert.rejects(attest({ transactionId: 'pi_pending' }), { code: 'TRANSACTION_NOT_SETTLED' })
+  await assert.rejects(attest({ transactionId: 'pi_failed' }), { code: 'TRANSACTION_NOT_SETTLED' })
+  await assert.rejects(attest({ entityId: entityIdFor('mock', 'acct_2') }), { code: 'ENTITY_MISMATCH' })
+  await assert.rejects(attest({ reviewer: 'casey' }), { code: 'INVALID_REQUEST' })
+  await assert.rejects(attest({ transactionId: '' }), { code: 'INVALID_REQUEST' })
+  await assert.rejects(service.attestPayment(null), { code: 'INVALID_REQUEST' })
+})
+
+test('attests only known business names', async () => {
+  const { service } = setup()
+  assert.equal((await service.attestEntity({ entityId })).name, 'Northwind Movers')
+  await assert.rejects(service.attestEntity({ entityId: entityIdFor('mock', 'acct_9') }), { code: 'ENTITY_NOT_FOUND' })
+})
+
+test('stores the exact encoded review for a valid attestation', async () => {
+  const { service, stored } = setup()
+  const attested = await service.attestPayment({ transactionId: 'pi_1', entityId, reviewer })
+  const document = documentFor(attested)
+  assert.deepEqual(await service.storeReview({ ...attested, document }), { arweaveTxId: 'a'.repeat(43) })
+  assert.deepEqual(stored, [encodeReviewDocument(document)])
+})
+
+test('refuses to store text without a matching, current attestation', async () => {
+  const { service, stored, clock } = setup()
+  const attested = await service.attestPayment({ transactionId: 'pi_1', entityId, reviewer })
+  const document = documentFor(attested)
+  const altered = { ...attested, payment: { ...attested.payment, amount: '1' } }
+  await assert.rejects(service.storeReview({ ...altered, document }), { code: 'INVALID_ATTESTATION' })
+  const foreign = { ...document, paymentKey: paymentKeyFor('mock', 'pi_2') }
+  await assert.rejects(service.storeReview({ ...attested, document: foreign }), { code: 'INVALID_REQUEST' })
+  await assert.rejects(service.storeReview({ ...attested, document: { ...document, body: '' } }), { code: 'INVALID_REQUEST' })
+  await assert.rejects(service.storeReview({ document }), { code: 'INVALID_REQUEST' })
+  clock.now += 901_000
+  await assert.rejects(service.storeReview({ ...attested, document }), { code: 'INVALID_ATTESTATION' })
+  assert.equal(stored.length, 0)
+})
+
+test('fixtures must be consistent', () => {
+  assert.throws(() => new MockPaymentSource([], [paid]), { message: /unknown merchant/ })
+  assert.throws(() => new MockPaymentSource([{ id: 'acct_1', name: 'A' }], [paid, paid]), { message: /Duplicate/ })
+})
+
+test('HTTP maps failures to status codes', async (t) => {
+  const { service } = setup()
+  const deployment = { chainId, contract, rpcUrl: 'http://rpc', arweaveUrl: 'http://ar' }
+  const server = createAttestorServer(service, deployment).listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => { server.closeAllConnections(); server.close() })
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const post = async (path: string, body: string, type = 'application/json') => {
+    const response = await fetch(url + path, { method: 'POST', headers: { 'content-type': type }, body })
+    return { status: response.status, body: (await response.json()) as { error?: { code: string } } }
+  }
+
+  assert.deepEqual(await (await fetch(`${url}/v1/config`)).json(), deployment)
+  assert.equal((await fetch(`${url}/v1/payments/attest`)).status, 405)
+  assert.equal((await post('/constructor', '{}')).status, 404)
+  assert.equal((await post('/v1/payments/attest', '{}', 'text/plain')).status, 415)
+  assert.equal((await post('/v1/payments/attest', '{')).body.error?.code, 'INVALID_REQUEST')
+  assert.equal((await post('/v1/payments/attest', `"${'x'.repeat(70_000)}"`)).status, 422)
+  const missing = await post('/v1/payments/attest', JSON.stringify({ transactionId: 'nope', entityId, reviewer }))
+  assert.deepEqual([missing.status, missing.body.error?.code], [404, 'TRANSACTION_NOT_FOUND'])
+})

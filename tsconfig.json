@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": { "types": ["node"] },
+  "include": ["contracts/*/scripts", "contracts/*/test", "packages/*/src", "packages/*/test", "services/*/src", "services/*/test", "scripts", "playwright.config.ts", "apps/web/e2e"]
+}

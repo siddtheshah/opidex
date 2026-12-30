@@ -1,0 +1,13 @@
+node_modules/
+dist/
+coverage/
+artifacts/
+.env
+.env.*
+!.env.example
+# Localnet state holds a generated attestor key and Arweave wallet.
+.localnet/
+playwright-report/
+test-results/
+.DS_Store
+*.tsbuildinfo

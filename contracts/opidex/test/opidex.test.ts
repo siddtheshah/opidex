@@ -1,0 +1,224 @@
+import assert from 'node:assert/strict'
+import { after, before, beforeEach, test } from 'node:test'
+import {
+  attestationDomain,
+  attestationTypes,
+  encodeCurrency,
+  entityIdFor,
+  opidexAbi,
+  paymentKeyFor,
+  ProofType,
+  type Payment,
+} from '@opidex/protocol'
+import {
+  BaseError,
+  ContractFunctionRevertedError,
+  createTestClient,
+  http,
+  publicActions,
+  walletActions,
+  type Address,
+  type Hex,
+} from 'viem'
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
+import { startAnvil, type RunningNode } from '../../../scripts/localnet/processes.ts'
+import { compileOpidex, readCommittedAbiModule, renderAbiModule } from '../scripts/compile.ts'
+
+const compiled = compileOpidex()
+const attestor = privateKeyToAccount(generatePrivateKey())
+const impostor = privateKeyToAccount(generatePrivateKey())
+const entityId = entityIdFor('mock', 'acct_1')
+const ARWEAVE_ID: Hex = `0x${'ab'.repeat(32)}`
+const CONTENT_HASH: Hex = `0x${'cd'.repeat(32)}`
+
+let anvil: RunningNode
+let chain: ReturnType<typeof connect>
+let chainId: number
+let reviewer: Address
+let other: Address
+let contract: Address
+
+function connect(url: string) {
+  return createTestClient({ mode: 'anvil', transport: http(url), pollingInterval: 20 })
+    .extend(publicActions)
+    .extend(walletActions)
+}
+
+before(async () => {
+  anvil = await startAnvil()
+  chain = connect(anvil.url)
+  chainId = await chain.getChainId()
+  ;[reviewer, other] = (await chain.getAddresses()) as [Address, Address]
+})
+after(() => anvil.stop())
+
+beforeEach(async () => {
+  const hash = await chain.deployContract({ ...compiled, args: [attestor.address], account: reviewer, chain: null })
+  contract = (await chain.waitForTransactionReceipt({ hash })).contractAddress!
+})
+
+async function register(account: Address, handle: string) {
+  const { request } = await chain.simulateContract({
+    address: contract, abi: opidexAbi, account, functionName: 'registerAccount', args: [handle],
+  })
+  await chain.waitForTransactionReceipt({ hash: await chain.writeContract({ ...request, chain: null }) })
+}
+
+async function openEntity(name = 'Northwind Movers', signer = attestor) {
+  const signature = await signer.signTypedData({
+    domain: attestationDomain(chainId, contract),
+    types: attestationTypes, primaryType: 'EntityProfile', message: { entityId, name },
+  })
+  const { request } = await chain.simulateContract({
+    address: contract, abi: opidexAbi, account: other, functionName: 'openEntity', args: [entityId, name, signature],
+  })
+  await chain.waitForTransactionReceipt({ hash: await chain.writeContract({ ...request, chain: null }) })
+}
+
+async function payment(overrides: Partial<Payment> = {}): Promise<Payment> {
+  const { timestamp } = await chain.getBlock()
+  return {
+    paymentKey: paymentKeyFor('mock', 'pi_1'),
+    entityId,
+    reviewer,
+    amount: 128000n,
+    currency: encodeCurrency('USD'),
+    paidAt: 1_700_000_000n,
+    proofType: ProofType.MockTransaction,
+    expiresAt: timestamp + 900n,
+    ...overrides,
+  }
+}
+
+const sign = (message: Payment, signer = attestor, verifyingContract = contract) =>
+  signer.signTypedData({
+    domain: attestationDomain(chainId, verifyingContract), types: attestationTypes, primaryType: 'Payment', message,
+  })
+
+async function submit(
+  message: Payment,
+  { signature, account = reviewer, content = CONTENT_HASH }: { signature?: Hex; account?: Address; content?: Hex } = {},
+) {
+  const { request, result } = await chain.simulateContract({
+    address: contract,
+    abi: opidexAbi,
+    account,
+    functionName: 'submitReview',
+    args: [message, signature ?? (await sign(message)), ARWEAVE_ID, content],
+  })
+  await chain.waitForTransactionReceipt({ hash: await chain.writeContract({ ...request, chain: null }) })
+  return result
+}
+
+const revertsWith = (name: string) => (error: unknown) => {
+  assert.ok(error instanceof BaseError)
+  const revert = error.walk((cause) => cause instanceof ContractFunctionRevertedError)
+  assert.equal((revert as ContractFunctionRevertedError | null)?.data?.errorName, name)
+  return true
+}
+
+test('the committed ABI matches the contract source', () => {
+  assert.equal(readCommittedAbiModule(), renderAbiModule(compiled.abi))
+})
+
+test('a registered customer publishes one review against an entity', async () => {
+  await register(reviewer, 'casey_01')
+  await openEntity()
+  assert.equal(await submit(await payment()), 0n)
+
+  const read = { address: contract, abi: opidexAbi } as const
+  const [review] = await chain.readContract({ ...read, functionName: 'listReviews', args: [entityId, 0n, 10n] })
+  assert.equal(review?.reviewer, reviewer)
+  assert.equal(review?.amount, 128000n)
+  assert.equal(review?.arweaveTxId, ARWEAVE_ID)
+  assert.equal(review?.contentHash, CONTENT_HASH)
+  const entity = await chain.readContract({ ...read, functionName: 'getEntity', args: [entityId] })
+  assert.equal(entity.reviewCount, 1n)
+})
+
+test('reviewed volume is kept separately per currency', async () => {
+  await register(reviewer, 'casey_01')
+  await openEntity()
+  await submit(await payment({ amount: 100n }))
+  await submit(await payment({ amount: 50n, paymentKey: paymentKeyFor('mock', 'pi_2') }))
+  await submit(await payment({ amount: 7n, paymentKey: paymentKeyFor('mock', 'pi_3'), currency: encodeCurrency('EUR') }))
+  const volume = (code: string) =>
+    chain.readContract({
+      address: contract, abi: opidexAbi, functionName: 'reviewedVolume', args: [entityId, encodeCurrency(code)],
+    })
+  assert.equal(await volume('USD'), 150n)
+  assert.equal(await volume('EUR'), 7n)
+})
+
+test('a payment cannot be reviewed twice, even by another account', async () => {
+  await register(reviewer, 'casey_01')
+  await register(other, 'jordan')
+  await openEntity()
+  await submit(await payment())
+  await assert.rejects(submit(await payment()), revertsWith('PaymentAlreadyReviewed'))
+  await assert.rejects(submit(await payment({ reviewer: other }), { account: other }), revertsWith('PaymentAlreadyReviewed'))
+})
+
+test('only a current attestation issued to the caller for this contract is accepted', async () => {
+  await register(reviewer, 'casey_01')
+  await register(other, 'jordan')
+  await openEntity()
+  const valid = await payment()
+
+  await assert.rejects(submit(valid, { signature: await sign(valid, impostor) }), revertsWith('InvalidAttestation'))
+  await assert.rejects(submit(valid, { signature: '0x1234' }), revertsWith('InvalidAttestation'))
+  await assert.rejects(submit(valid, { signature: await sign(valid, attestor, other) }), revertsWith('InvalidAttestation'))
+  await assert.rejects(submit(valid, { account: other }), revertsWith('WrongReviewer'))
+  await assert.rejects(submit(await payment({ expiresAt: 1n })), revertsWith('AttestationExpired'))
+
+  const signature = await sign(valid)
+  const altered: Partial<Payment>[] = [
+    { amount: 1n },
+    { currency: encodeCurrency('EUR') },
+    { paidAt: 1n },
+    { proofType: ProofType.StripeReceipt },
+    { paymentKey: paymentKeyFor('mock', 'pi_other') },
+    { expiresAt: valid.expiresAt + 1n },
+  ]
+  for (const change of altered) {
+    await assert.rejects(submit({ ...valid, ...change }, { signature }), revertsWith('InvalidAttestation'))
+  }
+})
+
+test('a review needs a registered account, an open profile, a payment and content', async () => {
+  await assert.rejects(submit(await payment()), revertsWith('NotRegistered'))
+  await register(reviewer, 'casey_01')
+  await assert.rejects(submit(await payment()), revertsWith('UnknownEntity'))
+  await openEntity()
+  await assert.rejects(submit(await payment({ amount: 0n })), revertsWith('InvalidPayment'))
+  await assert.rejects(submit(await payment(), { content: `0x${'00'.repeat(32)}` }), revertsWith('InvalidContent'))
+})
+
+test('profiles need an attested name and open once', async () => {
+  await assert.rejects(openEntity('Northwind Movers', impostor), revertsWith('InvalidAttestation'))
+  await assert.rejects(openEntity(''), revertsWith('InvalidEntity'))
+  await openEntity()
+  await assert.rejects(openEntity(), revertsWith('EntityExists'))
+})
+
+test('handles are unique, permanent and limited to a safe alphabet', async () => {
+  for (const handle of ['ab', 'a'.repeat(33), 'Casey', 'casey!', 'cаsey']) {
+    await assert.rejects(register(reviewer, handle), revertsWith('InvalidHandle'))
+  }
+  await register(reviewer, 'casey_01')
+  await assert.rejects(register(reviewer, 'second'), revertsWith('AlreadyRegistered'))
+  await assert.rejects(register(other, 'casey_01'), revertsWith('HandleTaken'))
+})
+
+test('lists return partial and empty pages at the end', async () => {
+  await register(reviewer, 'casey_01')
+  await openEntity()
+  await submit(await payment())
+  const page = (offset: bigint, limit: bigint) =>
+    chain.readContract({
+      address: contract, abi: opidexAbi, functionName: 'listReviews', args: [entityId, offset, limit],
+    })
+  assert.equal((await page(0n, 50n)).length, 1)
+  assert.equal((await page(1n, 50n)).length, 0)
+  assert.equal((await page(0n, 0n)).length, 0)
+})
