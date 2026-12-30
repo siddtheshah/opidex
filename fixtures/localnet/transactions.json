@@ -1,0 +1,49 @@
+{
+  "merchants": [
+    { "id": "acct_mock_northwind", "name": "Northwind Movers" },
+    { "id": "acct_mock_brightline", "name": "Brightline Contracting" },
+    { "id": "acct_mock_voltcart", "name": "VoltCart Electronics" }
+  ],
+  "transactions": [
+    {
+      "id": "pi_mock_northwind_001",
+      "merchantId": "acct_mock_northwind",
+      "amount": 128000,
+      "currency": "USD",
+      "paidAt": "2026-11-14T16:20:00Z",
+      "status": "succeeded"
+    },
+    {
+      "id": "pi_mock_northwind_002",
+      "merchantId": "acct_mock_northwind",
+      "amount": 64500,
+      "currency": "USD",
+      "paidAt": "2026-12-02T09:05:00Z",
+      "status": "succeeded"
+    },
+    {
+      "id": "pi_mock_northwind_pending",
+      "merchantId": "acct_mock_northwind",
+      "amount": 30000,
+      "currency": "USD",
+      "paidAt": "2026-12-28T12:00:00Z",
+      "status": "pending"
+    },
+    {
+      "id": "pi_mock_brightline_001",
+      "merchantId": "acct_mock_brightline",
+      "amount": 845000,
+      "currency": "USD",
+      "paidAt": "2026-10-21T18:45:00Z",
+      "status": "succeeded"
+    },
+    {
+      "id": "pi_mock_voltcart_001",
+      "merchantId": "acct_mock_voltcart",
+      "amount": 23999,
+      "currency": "EUR",
+      "paidAt": "2026-12-11T21:10:00Z",
+      "status": "succeeded"
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "name": "@opidex/protocol",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Shared payment records, attestations, review documents and client",
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "viem": "^2.58.0"
+  }
+}

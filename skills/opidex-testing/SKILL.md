@@ -1,0 +1,27 @@
+---
+name: opidex-testing
+description: Run and write Opidex tests across the contract, protocol package, attestor, localnet and web app. Use when changing any of them, diagnosing a failing check, or verifying a task before completion.
+---
+
+# Opidex testing
+
+## Which check to run
+
+| Change | Command |
+| --- | --- |
+| Contract | `npm run contracts:build`, then `npm test --workspace=@opidex/contracts` |
+| Payment records, hashing, review format | `npm test --workspace=@opidex/protocol` |
+| Payment checks, relay, HTTP | `npm test --workspace=@opidex/attestor` |
+| Client, localnet scripts, anything crossing packages | `npm run localnet:verify` |
+| Web app | `npm run test:e2e` |
+| Before a completion commit | `npm test` and `npm run typecheck` |
+
+Contract, localnet and browser tests start their own chains on free or separate ports, so a running `localnet:setup` doesn't interfere.
+
+## Rules
+
+- Use `node:test` and `node:assert/strict`. Node runs the TypeScript directly, so avoid enums and constructor parameter properties.
+- Test refusals by name. Contract tests assert the custom error, and attestor tests assert the `code`. A bare "it throws" can pass for the wrong reason.
+- When adding a field to `Payment`, update `Opidex.sol`, its type hash, `attestationTypes` and the altered-field list in `opidex.test.ts` together.
+- `packages/protocol/src/generated/abi.ts` is generated. A contract test fails if it is out of date.
+- Never add a test-only bypass to the contract or attestor. Add a fixture or a `PaymentSource` instead.

@@ -1,0 +1,64 @@
+import { expect, test } from '@playwright/test'
+
+test('register, then submit a review with a mocked transaction ID', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: /Northwind Movers/ }).click()
+  await expect(page.getByText('Register an account above')).toBeVisible()
+
+  await page.getByLabel('Choose a handle').fill('casey')
+  await page.getByRole('button', { name: 'Register account' }).click()
+  await expect(page.getByText('Signed in as @casey')).toBeVisible()
+
+  const submit = async (transactionId: string) => {
+    await page.getByLabel('Transaction ID').fill(transactionId)
+    await page.getByLabel('Title').fill('Never arrived')
+    await page.getByLabel('What went wrong?').fill('Paid the deposit. The crew did not show up.')
+    await page.getByRole('button', { name: 'Publish permanently' }).click()
+  }
+
+  await submit('pi_invented')
+  await expect(page.getByRole('alert')).toHaveText('No payment matches this transaction ID')
+
+  await submit('pi_mock_northwind_001')
+  await expect(page.getByRole('status')).toHaveText('Your complaint is published.')
+  const review = page.getByRole('article')
+  await expect(review).toContainText('Never arrived')
+  await expect(review).toContainText('@casey · paid $1,280.00 on Nov 14, 2026 · Mocked payment')
+  await expect(page.getByText('Unofficial profile · 1 complaint')).toBeVisible()
+
+  await submit('pi_mock_northwind_001')
+  await expect(page.getByRole('alert')).toHaveText('This transaction already has a review')
+  await expect(page.getByRole('article')).toHaveCount(1)
+})
+
+test('a published review is not reported as failed, and the wallet is locked meanwhile', async ({ page }) => {
+  await page.goto('/')
+  await page.getByLabel('Localnet wallet').selectOption('1')
+  await page.getByLabel('Choose a handle').fill('jordan')
+  await page.getByRole('button', { name: 'Register account' }).click()
+  await expect(page.getByText('Signed in as @jordan')).toBeVisible()
+  await page.getByRole('button', { name: /Brightline Contracting/ }).click()
+
+  // Hold the upload, so the form stays busy until the checks below are done.
+  let release = () => {}
+  const held = new Promise<void>((resolve) => { release = resolve })
+  await page.route('**/api/v1/reviews', async (route) => { await held; await route.continue() })
+  // Listing local accounts happens only when the page refreshes, so this breaks nothing else.
+  await page.route('http://127.0.0.1:18545/', async (route) => {
+    if (route.request().postData()?.includes('eth_accounts')) await route.abort()
+    else await route.continue()
+  })
+
+  await page.getByLabel('Transaction ID').fill('pi_mock_brightline_001')
+  await page.getByLabel('Title').fill('Unfinished job')
+  await page.getByLabel('What went wrong?').fill('The crew left halfway through.')
+  await page.getByRole('button', { name: 'Publish permanently' }).click()
+  await expect(page.getByLabel('Localnet wallet')).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'All businesses' })).toBeDisabled()
+  release()
+
+  await expect(page.getByRole('status')).toHaveText('Your complaint is published.')
+  await expect(page.getByRole('alert')).toContainText('Your change went through, but this page could not update')
+  await expect(page.getByRole('article')).toContainText('Unfinished job')
+  await expect(page.getByLabel('Localnet wallet')).toBeEnabled()
+})

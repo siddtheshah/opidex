@@ -1,0 +1,16 @@
+{
+  "name": "@opidex/attestor",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Verifies payments, signs attestations and relays review text to Arweave",
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@opidex/protocol": "0.1.0",
+    "arweave": "^3.1.0",
+    "viem": "^2.58.0"
+  }
+}
