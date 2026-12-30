@@ -69,6 +69,7 @@ Each side of a payment can review the other, even if the other has not joined. F
 - [ ] Prototype the shared-key email hash. Check that the operators never see the address and that the result can be verified inside the email proof.
 - [ ] Prototype placeholders and sealed entries. Check that nobody can connect the two before the deadline, and that anyone can open an entry after it.
 - [ ] Record a placeholder for every payment the app can prove, and send blank entries for unused ones. Measure the gas cost per payment.
+- [ ] Show only the rounded amount and payment week on opened reviews. Test that outsiders cannot recover the payment ID, exact amount, exact date or email address, including from volume totals.
 - [ ] Set the smallest weekly crowd that hides a review, and warn the user below it.
 - [ ] Add sealed reviews to the contract and client. Test late, duplicate, blank, unreadable and ticketless entries.
 - [ ] Track used tickets by payment and side in the contract. Test that neither side can use up the other's ticket.
@@ -95,7 +96,7 @@ Each side of a payment can review the other, even if the other has not joined. F
 - [ ] Support browser wallets such as MetaMask. Check the network and handle rejected requests and account changes.
 - [ ] Add sign-up for people without crypto, using a passkey or embedded wallet and sponsored gas. Limit sponsorship to verified payments.
 - [ ] Decide on account recovery and whether a reviewer can use a fresh address per review.
-- [ ] Warn reviewers before publishing that the seller may recognize them from the amount and date. Consider storing rounded values.
+- [ ] Tell reviewers before publishing that the other party will probably recognize them. Hiding the author from that party is not a goal.
 
 ## Review content
 
