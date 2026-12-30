@@ -108,12 +108,14 @@ function ReviewForm({ client, entity, account, busy, setBusy, onPublished }: For
       setTitle('')
       setBody('')
       setResult({ error: false, message: 'Your complaint is published.' })
-      await onPublished()
     } catch (cause) {
       setResult({ error: true, message: describeError(cause) })
+      return
     } finally {
       setBusy(false)
     }
+    // Reloading can wait on a slow gateway, so it runs after the page is unlocked.
+    await onPublished()
   }
 
   return (

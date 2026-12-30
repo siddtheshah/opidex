@@ -4,7 +4,7 @@ Rules for agents working in `opidex`.
 
 ## Operating rules
 
-- **Branches**: agents share the `next-release` branch. Changes reach `main` only through a reviewed merge. If your session assigns you a different branch, use that one.
+- **Branches**: `next-release` is the primary development branch, and agents share it. `main` is the default branch and holds the stable version. Changes reach it only through a reviewed merge from `next-release`. If your session assigns you a different branch, use that one.
 - **Tasks**: claim one item in [`TASKLIST.md`](TASKLIST.md), then deliver it in two commits.
   1. Claim: change the item to `- [ ] [Claimed: <Agent> | Deadline: <YYYY-MM-DDTHH:MM:SSZ>] ...` and push at once, with no code changes.
   2. Complete: push the work with the item changed to `- [x] [Completed: <Agent>] ...`.

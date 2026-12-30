@@ -26,7 +26,8 @@ These need a human answer. Tasks that depend on one name it.
 
 ## Repository
 
-- [ ] Create the `next-release` branch and protect `main`.
+- [x] [Completed: Claude-Bootstrap] Create `next-release` as the primary development branch. `main` stays the default and holds stable releases.
+- [ ] Protect `main` so that it changes only through reviewed merges from `next-release`.
 - [ ] Add CI that checks out submodules and runs `npm test`, `npm run typecheck`, `npm run build` and `npm run test:e2e`.
 - [ ] Replace or isolate arlocal. Its last release was in 2024 and its old dependencies cause most `npm audit` findings.
 

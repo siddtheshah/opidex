@@ -63,6 +63,8 @@ Open the URL Vite prints, register a handle, choose **Northwind Movers**, and su
 
 ## Contributing
 
+`main` holds the stable version. Development happens on `next-release`, so branch from there and target pull requests at it.
+
 Planned work is in [TASKLIST.md](TASKLIST.md) and known problems are in [ISSUES.md](ISSUES.md). Agents follow [AGENTS.md](AGENTS.md).
 
 Licensed under the [GNU GPL v3](LICENSE).
