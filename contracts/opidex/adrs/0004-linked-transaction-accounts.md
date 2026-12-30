@@ -2,7 +2,7 @@
 
 ## Status
 
-Draft, proposed 2026-12-30. Not ready to accept: see [Blockers](#blockers). If accepted, it replaces the attestor in [ADR 0002](0002-payment-attestations.md) for Stripe payments. [ADR 0005](0005-symmetric-review-tickets.md) proposes replacing the salted hash and allowing one account per address.
+Draft, proposed 2026-12-30. Not ready to accept: see [Blockers](#blockers). If accepted, it replaces the attestor in [ADR 0002](0002-payment-attestations.md) for Stripe payments. [ADR 0005](0005-symmetric-review-tickets.md) proposes replacing the salted hash and allowing one account per address. [ADR 0006](0006-privacy-and-anonymity.md) proposes hiding links and replacing the handle in checkout tags with a code for each seller.
 
 ## Context
 

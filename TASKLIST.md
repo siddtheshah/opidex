@@ -59,7 +59,6 @@ An email address connects an Opidex account to its payments, without a trusted s
 - [ ] Add an optional relay that creates link proofs from incoming email.
 - [ ] Link on-chain wallets to an Opidex account with a signature from each.
 - [ ] Show on each review which kind of proof it used.
-- [ ] Before customers use a tagged address, tell them that the merchant will see their handle and reviews.
 
 ## Tickets for both sides
 
@@ -69,12 +68,23 @@ Each side of a payment can review the other, even if the other has not joined. F
 - [ ] Prototype the shared-key email hash. Check that the operators never see the address and that the result can be verified inside the email proof.
 - [ ] Prototype placeholders and sealed entries. Check that nobody can connect the two before the deadline, and that anyone can open an entry after it.
 - [ ] Record a placeholder for every payment the app can prove, and send blank entries for unused ones. Measure the gas cost per payment.
-- [ ] Show only the rounded amount and payment week on opened reviews. Test that outsiders cannot recover the payment ID, exact amount, exact date or email address, including from volume totals.
 - [ ] Set the smallest weekly crowd that hides a review, and warn the user below it.
 - [ ] Add sealed reviews to the contract and client. Test late, duplicate, blank, unreadable and ticketless entries.
 - [ ] Track used tickets by payment and side in the contract. Test that neither side can use up the other's ticket.
 - [ ] Create unclaimed profiles when the first review opens, and let the owner of the address claim them. Test that claiming, unlinking and expiry keep every review.
 - [ ] Label reviews of unconfirmed parties, and leave them out of totals and rankings until the party accepts the payment.
+
+## Privacy
+
+Businesses can publish totals, but a person's spending must never become traceable. Follow the draft [ADR 0006](contracts/opidex/adrs/0006-privacy-and-anonymity.md). Clear its blockers before building the contract.
+
+- [ ] Prototype private volume totals. Prove a quarter of payments on an ordinary computer, and test that no payment counts twice.
+- [ ] Prototype hidden links from an account to an email address or wallet, with one account per address.
+- [ ] Choose the minimum payments, minimum customers and rounding for published totals. Test them against someone who knows some of the payments.
+- [ ] Limit opened reviews to the details ADR 0006 allows. Test that outsiders cannot recover the payment ID, exact amount, exact date, email address or author, including from volume totals.
+- [ ] Add author codes, and test that one author's reviews of different profiles cannot be connected.
+- [ ] Replace the handle in checkout tags with a different code for each seller.
+- [ ] Back up payment proofs with encryption that only the user can open.
 
 ## Entity profiles and volume
 

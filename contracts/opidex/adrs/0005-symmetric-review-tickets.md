@@ -2,7 +2,7 @@
 
 ## Status
 
-Draft, proposed 2026-12-30. Not ready to accept: see [Blockers](#blockers). It builds on the email links in [ADR 0004](0004-linked-transaction-accounts.md), which is also a draft, and changes two of its rules.
+Draft, proposed 2026-12-30. Not ready to accept: see [Blockers](#blockers). It builds on the email links in [ADR 0004](0004-linked-transaction-accounts.md), which is also a draft, and changes two of its rules. [ADR 0006](0006-privacy-and-anonymity.md) sets the privacy rules.
 
 ## Context
 
@@ -14,15 +14,6 @@ Today only the customer can review, and only a business can have a profile. But 
 Together these connect a payment to an Opidex account on each side. The other side may not have joined Opidex yet, and that must not protect it from a review.
 
 ## Decision
-
-### Who privacy protects against
-
-| Observer | Before the deadline | After the deadline |
-| --- | --- | --- |
-| The other party | Must not learn whether a review was posted | May recognize the author. Preventing this is **not a goal** |
-| Everyone else | Must not learn whether a review was posted | Must not learn the author's email address or the payment details |
-
-The other party knows the payment, so it can usually work out who wrote the review. Hiding the posting until the deadline keeps the choice blind. It is not meant to keep the author anonymous to the other party.
 
 ### One ticket per side
 
@@ -36,7 +27,7 @@ A **ticket** is the right to review one payment. Each proven payment creates two
 - The contract marks tickets as used by payment key and side, so neither side can use up the other's.
 - Both tickets follow the same rules: one permanent, negative review, with the same deadline.
 - A payment with the same party on both sides creates no tickets.
-- Reviewed volume is counted separately for reviews received as payer and as payee.
+- Reviewed volume counts only reviews of payees. Adding up reviews of a payer would reveal what that person spent.
 
 If accepted, this changes the product invariant "one payment allows one review" to "one payment allows one review **from each side**".
 
@@ -51,21 +42,14 @@ Every review is negative, so knowing that one was posted is almost as good as re
 | **Placeholder** | Routinely, for every payment the app can prove | Someone may review some payment due that week |
 | **Sealed entry** | Only if the user goes ahead, any time before the deadline | One of that week's placeholders was used, but not which |
 
-1. **Placeholder.** The app proves the ticket and records a hidden reference to a review that may never be written. It does this whether or not the user is unhappy. It does not show the payment or the parties.
+1. **Placeholder.** The app proves the ticket and records a hidden reference to a review that may never be written. It does this whether or not the user is unhappy. It goes through a relay, and does not show the payment or the parties.
 2. **Sealed entry.** To post, the user proves that they hold one of the week's unused placeholders without showing which. The contract accepts one entry per placeholder. The entry cannot be changed or withdrawn, and is sent through a relay so that the sending address does not identify the author.
-3. **Opening.** At the deadline, all of the week's entries open together. Each one then shows what is listed under [What an opened review shows](#what-an-opened-review-shows). Unused placeholders expire without revealing their payment.
+3. **Opening.** At the deadline, all of the week's entries open together. Each one then shows the text and the limited details allowed by [ADR 0006](0006-privacy-and-anonymity.md#what-an-opened-review-shows). Unused placeholders expire without revealing their payment.
 
 - **Opening does not depend on the author.** Entries are encrypted to the deadline with a public timelock network such as drand, which releases the key at that time. Anyone can then open them, so an author cannot read the other review first and keep their own closed.
 - **Blank entries hide the number of reviews.** For a placeholder the user leaves unused, the app sends a blank entry at a random time before the deadline. It looks the same as a review until it opens, and then shows only that it was blank.
 - **Unreadable entries are ignored** and use up their placeholder.
 - **There is no early opening**, even when both sides have posted, because that would reveal that both had.
-
-### What an opened review shows
-
-- **Public**: the text, the reviewed profile, the author's handle, the currency, the rounded amount, the week of the payment, the kind of proof, and whether the reviewed party is confirmed.
-- **Never public**: email addresses, the payment ID or a hash that others could match to it, the exact amount and date, and any statement that two reviews share a payment.
-
-The proof shows that the rounded amount and week are correct. Reviewed volume adds up the rounded amounts, because exact totals would reveal each exact amount.
 
 ### Profiles belong to addresses
 
@@ -81,7 +65,7 @@ The same email address must always give the same ID, or its reviews could not be
 1. The first review of an address to be opened creates its profile automatically. The reviewed party does not need an account, and its consent is not required.
 2. The profile is marked **Unclaimed**. It never shows the email address. It shows a name only if the payment proof contains a business name, and never shows a private person's name.
 3. The owner claims it by linking the address to an Opidex account, as in ADR 0004. For a wallet, both the wallet and the account sign.
-4. Claiming connects existing and future reviews to the account. It also lets the owner use their own tickets.
+4. Claiming connects existing and future reviews to the account. For a person, this connection stays hidden from others. It also lets the owner use their own tickets.
 
 Claiming removes nothing. If a link ends or expires, the profile becomes unclaimed again and keeps its reviews. An address has one claiming account at a time, which replaces the ADR 0004 rule that allowed several.
 
@@ -128,7 +112,7 @@ Unconfirmed reviews are published with a label, but do not count in totals or ra
 - **Operators**: if too many go offline, new email profiles and links stop. The key cannot be replaced without changing every ID.
 - **Abandoning an address**: a new email address or wallet starts with no reviews. This is easier for customers than for businesses.
 - **Address changes hands**: a reassigned address or expired domain gives its next owner the old reviews.
-- **Recognition by others**: a handle, week and rounded amount may still identify someone, as may the text itself. If two parties review each other in the same week, others can guess that the reviews share a payment. Linking an address also ties its received reviews to a public handle.
+- **Recognition by others**: the week and rounded amount may still identify someone, as may the text itself. If two parties review each other in the same week, others can guess that the reviews share a payment.
 - **Disclosure by the other party**: it knows who the author is and can tell others. Opidex cannot prevent this.
 - **On-chain sellers**: a dishonest seller can leave its wallet unconfirmed, so complaints against it do not count.
 - **Intermediaries**: an exchange, router or payment contract may appear as a party. Only direct transfers between two wallets qualify at first.
@@ -152,7 +136,6 @@ Unconfirmed reviews are published with a label, but do not count in totals or ra
 
 ## Consequences
 
-- The review record must drop the public payment key, exact amount and exact payment date that the current contract stores.
 - Opidex would cover both sides of a trade. The product description, invariants and ranking must say so.
 - Every review is delayed until its deadline, including when the other side never joins. Payments older than the deadline cannot be reviewed.
 - The app must record placeholders and send blank entries for payments nobody complains about, which costs gas for each one.
