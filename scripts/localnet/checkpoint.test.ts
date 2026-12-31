@@ -6,11 +6,14 @@ import { createServer } from 'node:http'
 import { connect, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { text } from 'node:stream/consumers'
 import { after, before, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { inspect } from 'node:util'
+import { ChainRelay } from '@opidex/attestor'
 import { EmailProofType, entityIdFor, OpidexClient, opidexAbi, ProofType } from '@opidex/protocol'
-import { createPublicClient, http, type Address } from 'viem'
+import { createPublicClient, http, type Address, type Hex } from 'viem'
 import { startArlocal } from './processes.ts'
 import { freePort, startLocalnet, type Localnet } from './stack.ts'
 
@@ -196,6 +199,49 @@ test('simultaneous requests for different emails all succeed', async () => {
     client.releaseEmail(jordan, claimed[0]!.id), client.createEmailProfile('person7@example.com'),
   ])
   assert.deepEqual([refused.status, opened.status], ['rejected', 'fulfilled'])
+})
+
+test('a lost answer from the node is not a failure, and a real fault keeps the release key out of its error', async (t) => {
+  const { client, deployment } = localnet
+  let mode: 'lose answer' | 'refuse' = 'refuse'
+  const node = createServer(async (request, response) => {
+    const body = await text(request)
+    const sending = body.includes('eth_sendTransaction')
+    if (sending && mode === 'refuse') {
+      const error = { code: -32603, message: `cannot process ${body}` }
+      return response.end(JSON.stringify({ jsonrpc: '2.0', id: JSON.parse(body).id, error }))
+    }
+    const answer = await fetch(deployment.rpcUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body })
+    if (sending) return response.writeHead(400).end()
+    response.end(await answer.text())
+  }).listen(0, '127.0.0.1')
+  await once(node, 'listening')
+  t.after(() => { node.closeAllConnections(); node.close() })
+  const relayAddress = (await client.localAddresses())[9]!
+  const relay = new ChainRelay(`http://127.0.0.1:${(node.address() as AddressInfo).port}`, deployment.contract, relayAddress)
+
+  // Capture what the client sends for a release, then pass it to the relay behind the faulty node.
+  const { id } = await client.claimEmail(casey, 'alex@example.com', 'mock-alex')
+  let release: { ownerHash: Hex; releaseKey: Hex } | undefined
+  const recorder = createServer(async (request, response) => {
+    release = JSON.parse(await text(request))
+    response.end('{}')
+  }).listen(0, '127.0.0.1')
+  await once(recorder, 'listening')
+  t.after(() => { recorder.closeAllConnections(); recorder.close() })
+  const recording = new OpidexClient(deployment, `http://127.0.0.1:${(recorder.address() as AddressInfo).port}`)
+  await assert.rejects(recording.releaseEmail(casey, id), { message: 'The relay did not release this email' })
+  const { ownerHash, releaseKey } = release!
+
+  await assert.rejects(relay.release(id, ownerHash, releaseKey), (error: Error) => {
+    assert.match(error.message, /^Relay failed: /)
+    assert.ok(!inspect(error).includes(releaseKey.slice(2)))
+    return true
+  })
+  assert.ok((await client.getEmailProfile(id))?.claim)
+  mode = 'lose answer'
+  await relay.release(id, ownerHash, releaseKey)
+  assert.equal((await client.getEmailProfile(id))?.claim, null)
 })
 
 test('relay transactions show neither the people nor the emails involved', async () => {

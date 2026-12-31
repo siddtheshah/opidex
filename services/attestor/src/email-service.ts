@@ -79,11 +79,12 @@ export class EmailProfileService {
     return { emailId: claim.emailId }
   }
 
-  /** Ends a claim. The contract checks the owner hash, so this needs no attestation. */
+  /** Ends a claim. The contract checks the release key, so this needs no attestation. */
   async release(input: unknown): Promise<{ emailId: Hex }> {
     const body = requireObject(input)
     const emailId = requireBytes32(body.emailId, 'emailId')
-    await this.#relay.release(emailId, requireBytes32(body.ownerHash, 'ownerHash'))
+    const ownerHash = requireBytes32(body.ownerHash, 'ownerHash')
+    await this.#relay.release(emailId, ownerHash, requireBytes32(body.releaseKey, 'releaseKey'))
     return { emailId }
   }
 

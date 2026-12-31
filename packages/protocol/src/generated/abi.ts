@@ -784,6 +784,11 @@ export const opidexAbi = [
         "internalType": "bytes32",
         "name": "salt",
         "type": "bytes32"
+      },
+      {
+        "internalType": "bytes32",
+        "name": "releaseLock",
+        "type": "bytes32"
       }
     ],
     "name": "publishEmailLink",
@@ -814,6 +819,11 @@ export const opidexAbi = [
       {
         "internalType": "bytes32",
         "name": "ownerHash",
+        "type": "bytes32"
+      },
+      {
+        "internalType": "bytes32",
+        "name": "releaseKey",
         "type": "bytes32"
       }
     ],

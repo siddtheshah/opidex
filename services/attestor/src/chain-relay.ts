@@ -5,6 +5,7 @@ import {
   createPublicClient,
   createWalletClient,
   http,
+  zeroHash,
   type Account,
   type Address,
   type Hex,
@@ -44,6 +45,7 @@ export class ChainRelay implements EmailProfileRelay {
           functionName: 'openEmailProfile',
           args: [emailId, signature],
         }),
+        () => this.#isOpen(emailId),
       )
     } catch (error) {
       // Someone else may have opened the same profile first, which is just as good.
@@ -60,40 +62,47 @@ export class ChainRelay implements EmailProfileRelay {
         functionName: 'claimEmail',
         args: [claim, signature],
       }),
+      async () => (await this.#read(claim.emailId)).commitment === claim.commitment,
     )
   }
 
-  release(emailId: Hex, ownerHash: Hex): Promise<void> {
+  release(emailId: Hex, ownerHash: Hex, releaseKey: Hex): Promise<void> {
     return this.#send(() =>
       this.#public.simulateContract({
         address: this.#contract,
         abi: opidexAbi,
         account: this.#sender,
         functionName: 'releaseEmail',
-        args: [emailId, ownerHash],
+        args: [emailId, ownerHash, releaseKey],
       }),
+      async () => (await this.#read(emailId)).commitment === zeroHash,
     )
   }
 
   async #isOpen(emailId: Hex): Promise<boolean> {
-    const { openedAt } = await this.#public.readContract({
+    return (await this.#read(emailId)).openedAt !== 0n
+  }
+
+  #read(emailId: Hex) {
+    return this.#public.readContract({
       address: this.#contract,
       abi: opidexAbi,
       functionName: 'getEmailProfile',
       args: [emailId],
     })
-    return openedAt !== 0n
   }
 
-  async #send(simulate: () => Promise<{ request: unknown }>): Promise<void> {
+  /** `isDone` tells whether the chain already holds the wanted result. */
+  async #send(simulate: () => Promise<{ request: unknown }>, isDone: () => Promise<boolean>): Promise<void> {
     const hash = await this.#inTurn(async () => {
       const { request } = await simulate().catch(refuse)
       return this.#wallet
         .writeContract({ ...(request as WriteContractParameters), chain: null })
-        .catch((error: unknown) => explain(simulate, error))
+        .catch((error: unknown) => settle(error, simulate, isDone))
     })
+    if (!hash) return
     const receipt = await this.#public.waitForTransactionReceipt({ hash })
-    if (receipt.status !== 'success') await explain(simulate, new Error(`Relay transaction ${hash} reverted`))
+    if (receipt.status !== 'success') await settle(new Error(`Relay transaction ${hash} reverted`), simulate, isDone)
   }
 
   /** Everyone shares one sending address, so sends that overlap would pick the same nonce and fail. */
@@ -104,8 +113,16 @@ export class ChainRelay implements EmailProfileRelay {
   }
 }
 
-/** Another transaction can win a race after the first simulation. Simulating again names the reason. */
-async function explain(simulate: () => Promise<unknown>, error: unknown): Promise<never> {
+/**
+ * Handles a send that failed after its simulation passed. The node may have accepted it and only its answer was
+ * lost, which counts as success. Otherwise another transaction won a race, and simulating again names the reason.
+ */
+async function settle(
+  error: unknown,
+  simulate: () => Promise<unknown>,
+  isDone: () => Promise<boolean>,
+): Promise<undefined> {
+  if (await isDone().catch(refuse)) return undefined
   await simulate().catch(refuse)
   return refuse(error)
 }
@@ -117,6 +134,6 @@ function refuse(error: unknown): never {
   const name = revert instanceof ContractFunctionRevertedError ? revert.data?.errorName : undefined
   const refusal = name ? REFUSALS[name] : undefined
   if (refusal) throw new AttestorError(...refusal)
-  // viem's full message holds the calldata, with the signature and owner hash. This one reaches the log.
-  throw error instanceof BaseError ? new Error(`Relay failed: ${error.shortMessage}`) : error
+  // This reaches the log. viem's messages can hold the calldata, with the signature and release key, so keep only names.
+  throw error instanceof BaseError ? new Error(`Relay failed: ${error.name}, ${name ?? error.walk().name}`) : error
 }

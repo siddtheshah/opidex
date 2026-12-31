@@ -1,4 +1,4 @@
-import { encodeAbiParameters, keccak256, type Address, type Hex } from 'viem'
+import { encodeAbiParameters, keccak256, numberToHex, stringToHex, type Address, type Hex } from 'viem'
 
 /** How the attestor checked that a claimant controls an email account. */
 export const EmailProofType = { MockMailbox: 1, SignedMessage: 2 } as const
@@ -35,16 +35,35 @@ export const emailLinkSecretMessage = (chainId: number, contract: Address) =>
     `Chain: ${chainId}`,
   ].join('\n')
 
-/** Each claim gets its own salt, so releasing one reveals nothing that works on a later claim. */
-export const emailLinkSalt = (secret: Hex, emailId: Hex, claimNumber: bigint): Hex =>
-  keccak256(
-    encodeAbiParameters([{ type: 'bytes32' }, { type: 'bytes32' }, { type: 'uint64' }], [secret, emailId, claimNumber]),
-  )
+const hashWords = (...words: Hex[]): Hex =>
+  keccak256(encodeAbiParameters(words.map(() => ({ type: 'bytes32' })), words))
 
-/** Proves ownership of a link without showing the owner's address. */
+/** Hides the owner of a link behind a salt. */
 export const emailOwnerHash = (owner: Address, salt: Hex): Hex =>
   keccak256(encodeAbiParameters([{ type: 'address' }, { type: 'bytes32' }], [owner, salt]))
 
+export const emailReleaseLock = (releaseKey: Hex): Hex => hashWords(releaseKey)
+
 /** What the contract stores for a claimed email. */
-export const emailCommitment = (emailId: Hex, ownerHash: Hex): Hex =>
-  keccak256(encodeAbiParameters([{ type: 'bytes32' }, { type: 'bytes32' }], [emailId, ownerHash]))
+export const emailCommitment = (emailId: Hex, ownerHash: Hex, releaseLock: Hex): Hex =>
+  hashWords(emailId, ownerHash, releaseLock)
+
+/** Everything an owner needs for one claim. Publishing shows the salt and the lock. Only a release shows the key. */
+export interface EmailLinkKeys {
+  salt: Hex
+  ownerHash: Hex
+  releaseKey: Hex
+  releaseLock: Hex
+  commitment: Hex
+}
+
+/** Each claim gets its own keys, so using them on one reveals nothing that works on a later one. */
+export function emailLinkKeys(secret: Hex, owner: Address, emailId: Hex, claimNumber: bigint): EmailLinkKeys {
+  const derive = (purpose: 'salt' | 'release') =>
+    hashWords(secret, emailId, numberToHex(claimNumber, { size: 32 }), stringToHex(purpose, { size: 32 }))
+  const salt = derive('salt')
+  const releaseKey = derive('release')
+  const ownerHash = emailOwnerHash(owner, salt)
+  const releaseLock = emailReleaseLock(releaseKey)
+  return { salt, ownerHash, releaseKey, releaseLock, commitment: emailCommitment(emailId, ownerHash, releaseLock) }
+}

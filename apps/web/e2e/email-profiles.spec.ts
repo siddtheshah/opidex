@@ -38,6 +38,12 @@ test('create an unclaimed email profile, then claim two emails and make one publ
   await page.getByRole('button', { name: 'Show my handle permanently' }).click()
   await expect(profile).toContainText('Claimed by @alex_r')
 
+  // After a reload the page has not looked for claims yet, but it must still warn the public owner.
+  await page.reload()
+  await page.getByLabel('Localnet wallet').selectOption('2')
+  await find('alex@example.com')
+  await expect(page.getByRole('button', { name: 'Claim or renew' })).toBeVisible()
+  await find('alex@work.example')
   await expect(profile).toContainText('Renewing hides your handle')
   await page.getByLabel('the mocked mailbox code').fill('mock-alex-work')
   await page.getByRole('button', { name: 'Renew claim' }).click()

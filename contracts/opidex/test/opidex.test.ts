@@ -5,6 +5,7 @@ import {
   attestationTypes,
   emailCommitment,
   emailOwnerHash,
+  emailReleaseLock,
   EmailProofType,
   encodeCurrency,
   entityIdFor,
@@ -229,13 +230,15 @@ test('lists return partial and empty pages at the end', async () => {
 
 const emailId: Hex = `0x${'e1'.repeat(32)}`
 const SALT: Hex = `0x${'5a'.repeat(32)}`
+const RELEASE_KEY: Hex = `0x${'7e'.repeat(32)}`
+const RELEASE_LOCK = emailReleaseLock(RELEASE_KEY)
 const LINK_LIFETIME = 365 * 24 * 60 * 60
 
 type EmailWrite =
   | { functionName: 'openEmailProfile'; args: [Hex, Hex] }
   | { functionName: 'claimEmail'; args: [EmailClaim, Hex] }
-  | { functionName: 'releaseEmail'; args: [Hex, Hex] }
-  | { functionName: 'publishEmailLink'; args: [Hex, Hex] }
+  | { functionName: 'releaseEmail'; args: [Hex, Hex, Hex] }
+  | { functionName: 'publishEmailLink'; args: [Hex, Hex, Hex] }
 
 interface EmailClaim {
   emailId: Hex
@@ -257,7 +260,7 @@ async function openEmail(id = emailId, signer = attestor) {
   await write({ functionName: 'openEmailProfile', args: [id, signature] })
 }
 
-const commitmentFor = (owner: Address, id = emailId, salt = SALT) => emailCommitment(id, emailOwnerHash(owner, salt))
+const commitmentFor = (owner: Address, id = emailId) => emailCommitment(id, emailOwnerHash(owner, SALT), RELEASE_LOCK)
 
 async function emailClaim(overrides: Partial<EmailClaim> = {}): Promise<EmailClaim> {
   const { timestamp } = await chain.getBlock()
@@ -326,13 +329,13 @@ test('a new proof of control replaces the claim, and an old attestation cannot b
   const signature = await signClaim(first)
   await claimEmail(first, signature)
   await register(reviewer, 'casey_01')
-  await write({ functionName: 'publishEmailLink', args: [emailId, SALT] }, reviewer)
+  await write({ functionName: 'publishEmailLink', args: [emailId, SALT, RELEASE_LOCK] }, reviewer)
   await claimEmail(await emailClaim({ commitment: commitmentFor(other), claimNumber: 2n }))
   const profile = await emailProfile()
   assert.deepEqual([profile.commitment, profile.publicOwner], [commitmentFor(other), zeroAddress])
   await assert.rejects(claimEmail(first, signature), revertsWith('WrongClaimNumber'))
   await assert.rejects(
-    write({ functionName: 'releaseEmail', args: [emailId, emailOwnerHash(reviewer, SALT)] }), revertsWith('WrongEmailOwner'),
+    write({ functionName: 'releaseEmail', args: [emailId, emailOwnerHash(reviewer, SALT), RELEASE_KEY] }), revertsWith('WrongEmailOwner'),
   )
 })
 
@@ -342,12 +345,12 @@ test('releasing or losing a claim keeps the profile and its reviews', async () =
   await submit(await payment({ entityId: emailId }))
   const ownerHash = emailOwnerHash(reviewer, SALT)
   await assert.rejects(
-    write({ functionName: 'releaseEmail', args: [emailId, emailOwnerHash(other, SALT)] }), revertsWith('WrongEmailOwner'),
+    write({ functionName: 'releaseEmail', args: [emailId, emailOwnerHash(other, SALT), RELEASE_KEY] }), revertsWith('WrongEmailOwner'),
   )
-  await write({ functionName: 'releaseEmail', args: [emailId, ownerHash] })
+  await write({ functionName: 'releaseEmail', args: [emailId, ownerHash, RELEASE_KEY] })
   const released = await emailProfile()
   assert.deepEqual([released.commitment, released.claimCount, released.reviewCount], [zeroHash, 1n, 1n])
-  await assert.rejects(write({ functionName: 'releaseEmail', args: [emailId, ownerHash] }), revertsWith('EmailNotClaimed'))
+  await assert.rejects(write({ functionName: 'releaseEmail', args: [emailId, ownerHash, RELEASE_KEY] }), revertsWith('EmailNotClaimed'))
 
   await claimEmail(await emailClaim({ claimNumber: 2n }))
   assert.equal((await emailProfile()).reviewCount, 1n)
@@ -358,7 +361,7 @@ test('releasing or losing a claim keeps the profile and its reviews', async () =
     const expired = await emailProfile()
     assert.deepEqual([expired.commitment, expired.linkExpiresAt, expired.reviewCount], [zeroHash, 0n, 1n])
     await assert.rejects(
-      write({ functionName: 'publishEmailLink', args: [emailId, SALT] }, reviewer), revertsWith('EmailNotClaimed'),
+      write({ functionName: 'publishEmailLink', args: [emailId, SALT, RELEASE_LOCK] }, reviewer), revertsWith('EmailNotClaimed'),
     )
     await claimEmail(await emailClaim({ claimNumber: 3n }))
     assert.equal((await emailProfile()).commitment, commitmentFor(reviewer))
@@ -371,7 +374,7 @@ test('only the hidden owner can make a link public, and one profile can hold sev
   const second: Hex = `0x${'e2'.repeat(32)}`
   await claimEmail(await emailClaim())
   await claimEmail(await emailClaim({ emailId: second, commitment: commitmentFor(reviewer, second) }))
-  const publish = (id: Hex, account: Address) => write({ functionName: 'publishEmailLink', args: [id, SALT] }, account)
+  const publish = (id: Hex, account: Address) => write({ functionName: 'publishEmailLink', args: [id, SALT, RELEASE_LOCK] }, account)
   await assert.rejects(publish(emailId, reviewer), revertsWith('NotRegistered'))
   await register(reviewer, 'casey_01')
   await register(other, 'jordan')
@@ -382,6 +385,19 @@ test('only the hidden owner can make a link public, and one profile can hold sev
     address: contract, abi: opidexAbi, functionName: 'listEmailProfiles', args: [0n, 10n],
   })
   assert.deepEqual(page.map(({ id, publicOwner }) => [id, publicOwner]), [[emailId, reviewer], [second, reviewer]])
+})
+
+test('what an owner publishes cannot be used to release their claim', async () => {
+  await register(reviewer, 'casey_01')
+  await claimEmail(await emailClaim())
+  await write({ functionName: 'publishEmailLink', args: [emailId, SALT, RELEASE_LOCK] }, reviewer)
+  const ownerHash = emailOwnerHash(reviewer, SALT)
+  for (const shown of [SALT, RELEASE_LOCK, ownerHash, commitmentFor(reviewer), zeroHash]) {
+    await assert.rejects(write({ functionName: 'releaseEmail', args: [emailId, ownerHash, shown] }), revertsWith('WrongEmailOwner'))
+  }
+  assert.equal((await emailProfile()).publicOwner, reviewer)
+  await write({ functionName: 'releaseEmail', args: [emailId, ownerHash, RELEASE_KEY] })
+  assert.equal((await emailProfile()).commitment, zeroHash)
 })
 
 test('businesses and email profiles stay in separate lists', async () => {

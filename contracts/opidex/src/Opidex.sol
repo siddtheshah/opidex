@@ -233,7 +233,8 @@ contract Opidex is EIP712 {
     }
 
     /// @notice Links an email profile to a hidden owner address, opening the profile if needed.
-    /// @dev The commitment is keccak256(emailId, keccak256(owner, salt)). Anyone may send this. A new proof
+    /// @dev The commitment is keccak256(emailId, ownerHash, releaseLock), where ownerHash is keccak256(owner, salt) and
+    ///      releaseLock is keccak256(releaseKey). Anyone may send this. A new proof
     ///      of control replaces the current link, so whoever controls the email account can always end an old claim.
     function claimEmail(EmailClaim calldata claim, bytes calldata signature) external {
         if (block.timestamp > claim.expiresAt) revert AttestationExpired();
@@ -256,10 +257,11 @@ contract Opidex is EIP712 {
     }
 
     /// @notice Ends a link. The profile becomes unclaimed again and keeps its reviews.
-    /// @param ownerHash keccak256(owner, salt). It proves ownership without showing the address, so a relay can send it.
-    function releaseEmail(bytes32 emailId, bytes32 ownerHash) external {
+    /// @param ownerHash keccak256(owner, salt). It hides the address, so a relay can send this.
+    /// @param releaseKey Known only to the owner, even after they publish the link.
+    function releaseEmail(bytes32 emailId, bytes32 ownerHash, bytes32 releaseKey) external {
         EmailLink storage link = _activeLink(emailId);
-        if (_commitment(emailId, ownerHash) != link.commitment) revert WrongEmailOwner();
+        if (_commitment(emailId, ownerHash, keccak256(abi.encode(releaseKey))) != link.commitment) revert WrongEmailOwner();
         uint64 claimNumber = link.claimNumber;
         // The number is kept, so an attestation from before the release cannot be used again.
         _emailLinks[emailId] = EmailLink(bytes32(0), claimNumber, 0, EmailProofType.None, address(0));
@@ -267,10 +269,12 @@ contract Opidex is EIP712 {
     }
 
     /// @notice Shows that the calling address owns this email profile, until the link ends. The event stays public forever.
-    function publishEmailLink(bytes32 emailId, bytes32 salt) external {
+    /// @param releaseLock Shown instead of the release key, so readers of this transaction cannot release the link.
+    function publishEmailLink(bytes32 emailId, bytes32 salt, bytes32 releaseLock) external {
         if (bytes(handleOf[msg.sender]).length == 0) revert NotRegistered();
         EmailLink storage link = _activeLink(emailId);
-        if (_commitment(emailId, keccak256(abi.encode(msg.sender, salt))) != link.commitment) revert WrongEmailOwner();
+        bytes32 ownerHash = keccak256(abi.encode(msg.sender, salt));
+        if (_commitment(emailId, ownerHash, releaseLock) != link.commitment) revert WrongEmailOwner();
         link.publicOwner = msg.sender;
         emit EmailLinkPublished(emailId, msg.sender);
     }
@@ -342,8 +346,8 @@ contract Opidex is EIP712 {
         return link.commitment != bytes32(0) && block.timestamp < link.expiresAt;
     }
 
-    function _commitment(bytes32 emailId, bytes32 ownerHash) private pure returns (bytes32) {
-        return keccak256(abi.encode(emailId, ownerHash));
+    function _commitment(bytes32 emailId, bytes32 ownerHash, bytes32 releaseLock) private pure returns (bytes32) {
+        return keccak256(abi.encode(emailId, ownerHash, releaseLock));
     }
 
     function _pageSize(uint256 total, uint256 offset, uint256 limit) private pure returns (uint256) {

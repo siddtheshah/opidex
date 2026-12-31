@@ -46,15 +46,15 @@ Anyone can ask for a profile for any valid email. The attestor signs the ID, so 
 
 ### Claiming
 
-1. The app makes a **commitment**: a hash of the email ID, the claimant's address and a salt.
+1. The app makes a **commitment**: a hash of the email ID, the claimant's address, a salt and a release key.
 2. The user proves control of the mailbox. The attestor signs the ID, the commitment and the claim number. It never sees the address.
 3. The contract stores the commitment. It shows that the email is claimed, but not by whom.
 
 - **Several email accounts**: a registered profile repeats this for each one. Outsiders cannot tell that two claims share an owner.
-- **Nothing to back up**: the salt comes from a wallet signature, so the same wallet finds its links on any device. Each claim has a new salt.
+- **Nothing to back up**: the salt and release key come from a wallet signature, so the same wallet finds its links on any device. Each claim has new ones.
 - **The mailbox decides**: a newer proof replaces the current claim. This covers lost wallets, and lets the mailbox owner end a link, as ADR 0004 requires.
 - **Expiry**: a claim lasts 365 days, then the profile is unclaimed until someone proves control again. The length is a placeholder, because ADR 0004 leaves it open.
-- **Release**: the owner can end their claim at any time. This does not reveal their address.
+- **Release**: the owner can end their claim at any time. This needs the release key, which nobody else learns, even from a published link. It does not reveal their address.
 - **Reviews stay** through claiming, release, replacement and expiry.
 
 ### Going public

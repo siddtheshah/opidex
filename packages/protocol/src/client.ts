@@ -19,10 +19,9 @@ import {
   type ProofType,
 } from './attestation.ts'
 import {
-  emailCommitment,
-  emailLinkSalt,
+  emailLinkKeys,
   emailLinkSecretMessage,
-  emailOwnerHash,
+  type EmailLinkKeys,
   type EmailProofType,
 } from './email.ts'
 import { AttestorError, type AttestorErrorCode } from './errors.ts'
@@ -294,7 +293,7 @@ export class OpidexClient {
   /** Opens an unclaimed profile through the relay, so nothing public shows who created it. */
   async createEmailProfile(email: string): Promise<EmailProfile> {
     const { emailId } = await this.#post<{ emailId: Hex }>('/v1/emails/open', { email })
-    const profile = await this.getEmailProfile(emailId)
+    const profile = await this.#readBack(emailId)
     if (!profile) throw new Error('The relay did not create the profile')
     return profile
   }
@@ -308,9 +307,9 @@ export class OpidexClient {
     if (!(await this.handleOf(address))) throw new Error('Register a profile before claiming an email account')
     const { emailId, profile } = await this.lookUpEmail(email)
     const claimNumber = (profile?.claimCount ?? 0n) + 1n
-    const commitment = emailCommitment(emailId, await this.#ownerHash(address, emailId, claimNumber))
+    const { commitment } = await this.#linkKeys(address, emailId, claimNumber)
     await this.#post('/v1/emails/claim', { email, evidence, commitment, claimNumber: claimNumber.toString() })
-    const claimed = await this.getEmailProfile(emailId)
+    const claimed = await this.#readBack(emailId)
     if (claimed?.claim?.commitment !== commitment) throw new Error('The relay did not record this claim')
     return claimed
   }
@@ -320,8 +319,8 @@ export class OpidexClient {
     const claimed: EmailProfile[] = []
     for (const profile of await this.listEmailProfiles()) {
       if (!profile.claim) continue
-      const ownerHash = await this.#ownerHash(address, profile.id, profile.claimCount)
-      if (emailCommitment(profile.id, ownerHash) === profile.claim.commitment) claimed.push(profile)
+      const { commitment } = await this.#linkKeys(address, profile.id, profile.claimCount)
+      if (commitment === profile.claim.commitment) claimed.push(profile)
     }
     return claimed
   }
@@ -334,22 +333,22 @@ export class OpidexClient {
   /** Ends the claim held by an address. The email profile and its reviews stay, and it can be claimed again. */
   async releaseEmail(address: Address, emailId: Hex): Promise<void> {
     const { claimCount } = await this.#requireEmailProfile(emailId)
-    const ownerHash = await this.#ownerHash(address, emailId, claimCount)
-    await this.#post('/v1/emails/release', { emailId, ownerHash })
-    const released = await this.#requireEmailProfile(emailId)
-    if (released.claimCount === claimCount && released.claim) throw new Error('The relay did not release this email')
+    const { ownerHash, releaseKey } = await this.#linkKeys(address, emailId, claimCount)
+    await this.#post('/v1/emails/release', { emailId, ownerHash, releaseKey })
+    const released = await this.#readBack(emailId)
+    if (released?.claimCount === claimCount && released.claim) throw new Error('The relay did not release this email')
   }
 
   /** Shows publicly that the address owns this email profile. The record of it is permanent. */
   async publishEmailLink(address: Address, emailId: Hex): Promise<void> {
     const { claimCount } = await this.#requireEmailProfile(emailId)
-    const salt = emailLinkSalt(await this.#linkSecret(address), emailId, claimCount)
+    const { salt, releaseLock } = await this.#linkKeys(address, emailId, claimCount)
     await this.#send(address, () =>
       this.#public.simulateContract({
         ...this.#contract,
         account: address,
         functionName: 'publishEmailLink',
-        args: [emailId, salt],
+        args: [emailId, salt, releaseLock],
       }),
     )
   }
@@ -360,8 +359,15 @@ export class OpidexClient {
     return profile
   }
 
-  async #ownerHash(address: Address, emailId: Hex, claimNumber: bigint): Promise<Hex> {
-    return emailOwnerHash(address, emailLinkSalt(await this.#linkSecret(address), emailId, claimNumber))
+  /** Checks what the relay did. A failed read must not look like a failed change, or people would repeat it. */
+  #readBack(emailId: Hex): Promise<EmailProfile | null> {
+    return this.getEmailProfile(emailId).catch((cause: unknown) => {
+      throw new Error('Your change was sent, but could not be confirmed. Reload the page to check it.', { cause })
+    })
+  }
+
+  async #linkKeys(address: Address, emailId: Hex, claimNumber: bigint): Promise<EmailLinkKeys> {
+    return emailLinkKeys(await this.#linkSecret(address), address, emailId, claimNumber)
   }
 
   /** Derived from a wallet signature, so the same wallet recovers its hidden links on any device. */

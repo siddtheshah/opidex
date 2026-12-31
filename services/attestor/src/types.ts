@@ -53,5 +53,5 @@ export interface EmailProfileRelay {
   /** Succeeds without a transaction if the profile already exists. */
   open(emailId: Hex, signature: Hex): Promise<void>
   claim(claim: SignedEmailClaim, signature: Hex): Promise<void>
-  release(emailId: Hex, ownerHash: Hex): Promise<void>
+  release(emailId: Hex, ownerHash: Hex, releaseKey: Hex): Promise<void>
 }

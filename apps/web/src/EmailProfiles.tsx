@@ -106,7 +106,10 @@ export function EmailProfiles({ client, wallet, busy, setBusy }: Props) {
       reload,
     )
 
-  const isMine = found?.profile && mine?.some(({ id }) => id === found.profile?.id)
+  const foundClaim = found?.profile?.claim
+  // A public owner is known at once. A hidden one is known only after the wallet has looked for its claims.
+  const isMine =
+    foundClaim?.publicOwner?.address === wallet.address || mine?.some(({ id }) => id === found?.profile?.id)
 
   return (
     <section aria-label="Email profiles">
@@ -163,13 +166,18 @@ export function EmailProfiles({ client, wallet, busy, setBusy }: Props) {
           {isMine && (
             <p className="muted">
               Your profile holds this email account.
-              {found.profile?.claim?.publicOwner && ' Renewing hides your handle until you make it public again.'}
+              {foundClaim?.publicOwner && ' Renewing hides your handle until you make it public again.'}
             </p>
           )}
           {wallet.handle ? (
             <form className="claim row" onSubmit={(event) => claim(event, found.email)}>
               <label>
-                {isMine ? 'To renew for a year, enter' : 'Is this yours? Enter'} the mocked mailbox code
+                {isMine
+                  ? 'To renew for a year, enter'
+                  : foundClaim
+                    ? 'Is this yours? To claim or renew it, enter'
+                    : 'Is this yours? Enter'}{' '}
+                the mocked mailbox code
                 <input
                   value={evidence}
                   onChange={(event) => setEvidence(event.target.value)}
@@ -180,7 +188,7 @@ export function EmailProfiles({ client, wallet, busy, setBusy }: Props) {
                 />
               </label>
               <button className="primary" disabled={busy}>
-                {isMine ? 'Renew claim' : 'Claim email account'}
+                {isMine ? 'Renew claim' : foundClaim ? 'Claim or renew' : 'Claim email account'}
               </button>
             </form>
           ) : (

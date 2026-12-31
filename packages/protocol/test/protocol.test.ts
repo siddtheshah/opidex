@@ -8,9 +8,7 @@ import {
   arweaveIdToHex,
   decodeCurrency,
   encodeCurrency,
-  emailCommitment,
-  emailLinkSalt,
-  emailOwnerHash,
+  emailLinkKeys,
   encodeReviewDocument,
   entityIdFor,
   hashContent,
@@ -101,14 +99,13 @@ test('invalid emails are rejected without repeating them', () => {
   }
 })
 
-test('each claim of an email has its own salt and commitment', () => {
+test('each claim of an email has its own keys', () => {
   const secret = hashContent(new Uint8Array([1]))
   const [first, second] = [emailIdFor('a'), emailIdFor('b')]
   const owner = `0x${'11'.repeat(20)}` as const
-  const commit = (id: typeof first, claimNumber: bigint) =>
-    emailCommitment(id, emailOwnerHash(owner, emailLinkSalt(secret, id, claimNumber)))
-  assert.equal(commit(first, 1n), commit(first, 1n))
-  assert.equal(new Set([commit(first, 1n), commit(first, 2n), commit(second, 1n)]).size, 3)
+  const keys = (id: typeof first, claimNumber: bigint) => Object.values(emailLinkKeys(secret, owner, id, claimNumber))
+  assert.deepEqual(keys(first, 1n), keys(first, 1n))
+  assert.equal(new Set([...keys(first, 1n), ...keys(first, 2n), ...keys(second, 1n)]).size, 15)
 })
 
 const emailIdFor = (text: string) => hashContent(new TextEncoder().encode(text))
