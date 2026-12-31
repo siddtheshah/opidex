@@ -18,6 +18,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import {
   AttestorService,
   createAttestorServer,
+  createEmailHasher,
   EmailProfileService,
   MockMailboxVerifier,
   MockPaymentSource,
@@ -31,17 +32,18 @@ const reviewer = privateKeyToAccount(generatePrivateKey()).address
 const contract: Address = `0x${'11'.repeat(20)}`
 const chainId = 31337
 const entityId = entityIdFor('mock', 'acct_1')
+const hashEmail = createEmailHasher(new Uint8Array(32).fill(7))
 const START = Date.parse('2026-12-01T00:00:00Z')
 
-const paid: SourceTransaction = {
+const paid = {
   id: 'pi_1', merchantId: 'acct_1', amount: 128000, currency: 'USD', paidAt: '2026-11-14T16:20:00Z', status: 'succeeded',
-}
+} satisfies SourceTransaction
 
 function setup() {
   const stored: Uint8Array[] = []
   const clock = { now: START }
   const service = new AttestorService({
-    signer, chainId, contract,
+    signer, chainId, contract, emailId: hashEmail,
     source: new MockPaymentSource(
       [{ id: 'acct_1', name: 'Northwind Movers' }, { id: 'acct_2', name: 'Brightline' }],
       [paid, { ...paid, id: 'pi_pending', status: 'pending' }, { ...paid, id: 'pi_failed', status: 'failed' }],
@@ -93,6 +95,22 @@ test('refuses unknown, unsettled and mismatched transactions', async () => {
   await assert.rejects(service.attestPayment(null), { code: 'INVALID_REQUEST' })
 })
 
+test('a payment to an email is attested only for the profile of that email account', async () => {
+  const { merchantId: _, ...details } = paid
+  const payeeEmail = 'Sam+jobs@example.com'
+  const service = new AttestorService({
+    signer, chainId, contract, emailId: hashEmail,
+    source: new MockPaymentSource([], [{ ...details, payeeEmail }]),
+    store: { store: async () => 'a'.repeat(43) },
+  })
+  const attest = (id: Hex) => service.attestPayment({ transactionId: 'pi_1', entityId: id, reviewer })
+  const attested = await attest(hashEmail('sam@example.com'))
+  assert.equal(attested.payment.entityId, hashEmail('sam@example.com'))
+  assert.ok(!JSON.stringify(attested).toLowerCase().includes('sam'))
+  await assert.rejects(attest(hashEmail('alex@example.com')), { code: 'ENTITY_MISMATCH' })
+  await assert.rejects(attest(entityId), { code: 'ENTITY_MISMATCH' })
+})
+
 test('attests only known business names', async () => {
   const { service } = setup()
   assert.equal((await service.attestEntity({ entityId })).name, 'Northwind Movers')
@@ -141,7 +159,7 @@ test('malformed signatures and payment fields are refusals, not server errors', 
 test('a source fault is never signed, and its error does not name the transaction', async () => {
   for (const fault of [{ paidAt: 'yesterday' }, { amount: 0 }, { amount: -5 }, { amount: 1.5 }]) {
     const service = new AttestorService({
-      signer, chainId, contract,
+      signer, chainId, contract, emailId: hashEmail,
       source: new MockPaymentSource([{ id: 'acct_1', name: 'A' }], [{ ...paid, id: 'pi_SECRET', ...fault }]),
       store: { store: async () => assert.fail('nothing should be stored') },
     })
@@ -155,6 +173,11 @@ test('a source fault is never signed, and its error does not name the transactio
 
 test('fixtures must be consistent', () => {
   assert.throws(() => new MockPaymentSource([], [paid]), { message: /unknown merchant/ })
+  const both = { ...paid, payeeEmail: 'sam@example.com' } as unknown as SourceTransaction
+  const neither = { ...paid, merchantId: undefined } as unknown as SourceTransaction
+  for (const transaction of [both, neither]) {
+    assert.throws(() => new MockPaymentSource([{ id: 'acct_1', name: 'A' }], [transaction]), { message: /either a merchant/ })
+  }
   assert.throws(() => new MockPaymentSource([{ id: 'acct_1', name: 'A' }], [paid, paid]), { message: /Duplicate/ })
 })
 
@@ -183,7 +206,7 @@ test('HTTP maps failures to status codes', async (t) => {
 const COMMITMENT: Hex = `0x${'c0'.repeat(32)}`
 const claimRequest = { email: 'alex@example.com', evidence: 'mock-alex', commitment: COMMITMENT, claimNumber: '1' }
 
-function setupEmails(hashKey = new Uint8Array(32).fill(7)) {
+function setupEmails(emailId = hashEmail) {
   const relayed: { claim?: SignedEmailClaim; opened?: Hex; released?: Hex; signature?: Hex }[] = []
   const relay: EmailProfileRelay = {
     open: async (opened, signature) => { relayed.push({ opened, signature }) },
@@ -191,7 +214,7 @@ function setupEmails(hashKey = new Uint8Array(32).fill(7)) {
     release: async (released) => { relayed.push({ released }) },
   }
   const verifier = new MockMailboxVerifier([{ email: 'alex@example.com', accessCode: 'mock-alex' }])
-  const emails = new EmailProfileService({ signer, chainId, contract, hashKey, verifier, relay, now: () => START })
+  const emails = new EmailProfileService({ signer, chainId, contract, emailId, verifier, relay, now: () => START })
   return { emails, relayed }
 }
 
@@ -200,9 +223,9 @@ test('an email ID is stable across spellings, and depends on the secret key', as
   const { emailId } = await emails.lookUp({ email: 'alex@example.com' })
   assert.deepEqual(await emails.lookUp({ email: ' Alex+shop@Example.com' }), { emailId })
   assert.notEqual((await emails.lookUp({ email: 'alexa@example.com' })).emailId, emailId)
-  const otherKey = setupEmails(new Uint8Array(32).fill(8)).emails
+  const otherKey = setupEmails(createEmailHasher(new Uint8Array(32).fill(8))).emails
   assert.notEqual((await otherKey.lookUp({ email: 'alex@example.com' })).emailId, emailId)
-  assert.throws(() => setupEmails(new Uint8Array(16)), { message: /32 bytes/ })
+  assert.throws(() => createEmailHasher(new Uint8Array(16)), { message: /32 bytes/ })
 })
 
 test('opening a profile needs no proof of control and relays only the hashed ID', async () => {

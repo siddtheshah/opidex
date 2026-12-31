@@ -52,6 +52,22 @@
       "currency": "EUR",
       "paidAt": "2026-12-15T10:30:00Z",
       "status": "succeeded"
+    },
+    {
+      "id": "pi_mock_sam_001",
+      "payeeEmail": "sam@example.com",
+      "amount": 42000,
+      "currency": "USD",
+      "paidAt": "2026-12-08T15:40:00Z",
+      "status": "succeeded"
+    },
+    {
+      "id": "pi_mock_sam_002",
+      "payeeEmail": "Sam+jobs@example.com",
+      "amount": 18500,
+      "currency": "USD",
+      "paidAt": "2026-12-19T11:15:00Z",
+      "status": "succeeded"
     }
   ]
 }

@@ -82,7 +82,7 @@ Each side of a payment can review the other, even if the other has not joined. F
 - [ ] Set the smallest weekly crowd that hides a review, and warn the user below it.
 - [ ] Add sealed reviews to the contract and client. Test late, duplicate, blank, unreadable and ticketless entries.
 - [ ] Track used tickets by payment and side in the contract. Test that neither side can use up the other's ticket.
-- [ ] Create a missing email profile when its first review opens. Creating and claiming one directly already works, see [ADR 0008](contracts/opidex/adrs/0008-email-profiles.md).
+- [ ] Create a missing email profile when a sealed review opens. Unsealed reviews already do, see [ADR 0008](contracts/opidex/adrs/0008-email-profiles.md).
 - [ ] Label reviews of unconfirmed parties, and leave them out of totals and rankings until the party accepts the payment.
 
 ## Privacy
@@ -104,7 +104,7 @@ Businesses can publish totals, but a person's spending must never become traceab
 - [ ] Replace the mocked mailbox with a real proof of control: a signed message that names the claim and comes from the untagged email.
 - [ ] Let a profile claim addresses as well as email accounts, following [ADR 0008](contracts/opidex/adrs/0008-email-profiles.md).
 - [ ] Limit how fast anyone can look up emails and create email profiles, without recording who asked.
-- [ ] Let a payment name an email account, so complaints can reach email profiles. *Needs: Reviews of customers.*
+- [ ] Prove a payee's email from real payment evidence. Mocked payments can already name one.
 - [ ] Let a business claim its profile by connecting Stripe with read-only access. Never charge for it.
 - [ ] Record total card-backed volume and transaction count for official profiles, by currency and period. Show how fresh the figures are.
 - [ ] Show the ratio of reviewed volume to total volume on official profiles. Keep "volume undisclosed" on unofficial ones.

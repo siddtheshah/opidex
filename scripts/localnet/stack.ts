@@ -6,6 +6,7 @@ import {
   ArweaveStore,
   AttestorService,
   ChainRelay,
+  createEmailHasher,
   createAttestorServer,
   EmailProfileService,
   MockMailboxVerifier,
@@ -87,10 +88,13 @@ export async function startLocalnet(options: LocalnetOptions): Promise<Localnet>
       transactions: SourceTransaction[]
     }
     const source = new MockPaymentSource(merchants, transactions)
+    // Like the attestor key, this lasts only as long as the local chain it belongs to.
+    const emailId = createEmailHasher(randomBytes(32))
     const service = new AttestorService({
       signer,
       chainId: deployment.chainId,
       contract: contractAddress,
+      emailId,
       source,
       store: await ArweaveStore.forArlocal(arlocal.url),
     })
@@ -99,8 +103,7 @@ export async function startLocalnet(options: LocalnetOptions): Promise<Localnet>
       signer,
       chainId: deployment.chainId,
       contract: contractAddress,
-      // Like the attestor key, this lasts only as long as the local chain it belongs to.
-      hashKey: randomBytes(32),
+      emailId,
       verifier: new MockMailboxVerifier(mailboxes),
       relay: new ChainRelay(anvil.url, contractAddress, relayAddress),
     })

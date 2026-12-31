@@ -244,6 +244,31 @@ test('a lost answer from the node is not a failure, and a real fault keeps the r
   assert.equal((await client.getEmailProfile(id))?.claim, null)
 })
 
+test('a one-sided review creates an unclaimed profile, and claiming the profile keeps its reviews', async () => {
+  const { client, deployment } = localnet
+  const sam = 'sam@example.com'
+  const review = { address: casey, email: sam, ...complaint }
+  await assert.rejects(client.submitEmailReview({ ...review, transactionId: 'pi_mock_northwind_001' }), {
+    code: 'ENTITY_MISMATCH',
+  })
+  assert.equal((await client.lookUpEmail(sam)).profile, null, 'a refused review must not create a profile')
+
+  const { arweaveTxId } = await client.submitEmailReview({ ...review, transactionId: 'pi_mock_sam_001' })
+  const { emailId, profile } = await client.lookUpEmail(sam)
+  assert.deepEqual([profile?.claim, profile?.reviewCount], [null, 1])
+  const stored = await (await fetch(`${deployment.arweaveUrl}/${arweaveTxId}`)).text()
+  assert.ok(!stored.includes('sam'))
+
+  const claimed = await client.claimEmail(taylor, sam, 'mock-sam')
+  assert.deepEqual([claimed.id, claimed.reviewCount], [emailId, 1])
+  // The payment names a tagged spelling of the same email. The review lands on the claimed profile.
+  await client.submitEmailReview({ ...review, address: jordan, transactionId: 'pi_mock_sam_002' })
+  assert.deepEqual((await client.listReviews(emailId)).map(({ handle }) => handle), ['casey', 'jordan'])
+  await client.releaseEmail(taylor, emailId)
+  const released = await client.getEmailProfile(emailId)
+  assert.deepEqual([released?.claim, released?.reviewCount], [null, 2])
+})
+
 test('relay transactions show neither the people nor the emails involved', async () => {
   const { deployment } = localnet
   const chain = createPublicClient({ transport: http(deployment.rpcUrl) })

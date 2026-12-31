@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react'
 import type { Hex } from 'viem'
 import type { Wallet } from './App.tsx'
 import { complaints, describeError, formatDate } from './format.ts'
+import { ReviewForm, ReviewList, useReviews } from './Reviews.tsx'
 
 const PROOF_LABELS: Record<EmailProofType, string> = {
   [EmailProofType.MockMailbox]: 'mocked mailbox',
@@ -18,6 +19,7 @@ interface Props {
 
 interface Found {
   email: string
+  emailId: Hex
   profile: EmailProfile | null
   /** Every email profile that the same public owner shows, this one included. */
   ownerProfiles: EmailProfile[]
@@ -59,7 +61,7 @@ export function EmailProfiles({ client, wallet, busy, setBusy }: Props) {
     const owner = profile?.claim?.publicOwner
     const ownerProfiles = owner ? await client.listPublicEmails(owner.address) : []
     setNames((known) => new Map(known).set(emailId, target))
-    setFound({ email: target, profile, ownerProfiles })
+    setFound({ email: target, emailId, profile, ownerProfiles })
   }
 
   async function reload() {
@@ -115,7 +117,7 @@ export function EmailProfiles({ client, wallet, busy, setBusy }: Props) {
     <section aria-label="Email profiles">
       <h2>Email profiles</h2>
       <p className="muted">
-        Look up any email account. Anyone can create its profile, and whoever controls the mailbox can claim it.
+        Look up any email account to read or submit complaints. Whoever controls the mailbox can claim its profile.
       </p>
       <form className="row" onSubmit={lookUp}>
         <label>
@@ -148,7 +150,7 @@ export function EmailProfiles({ client, wallet, busy, setBusy }: Props) {
             </p>
           ) : (
             <>
-              <p>No profile yet.</p>
+              <p>No profile yet. Submitting a complaint creates one, or you can create it now.</p>
               <p className="muted">
                 A profile is permanent. It never shows the email, but anyone who knows the email can find it.
               </p>
@@ -195,6 +197,20 @@ export function EmailProfiles({ client, wallet, busy, setBusy }: Props) {
             <p className="muted">Register a profile above to claim this email account.</p>
           )}
         </article>
+      )}
+      {found && (
+        <EmailComplaints
+          key={found.emailId}
+          client={client}
+          wallet={wallet}
+          busy={busy}
+          setBusy={setBusy}
+          email={found.email}
+          emailId={found.emailId}
+          onPublished={() => show(found.email).catch((cause: unknown) =>
+            setResult({ error: true, message: `This page could not update. Reload to see your complaint. (${describeError(cause)})` }),
+          )}
+        />
       )}
 
       {wallet.handle && (
@@ -245,6 +261,30 @@ export function EmailProfiles({ client, wallet, busy, setBusy }: Props) {
         </>
       )}
     </section>
+  )
+}
+
+interface ComplaintProps extends Props {
+  email: string
+  emailId: Hex
+  onPublished(): Promise<void>
+}
+
+/** Complaints belong to the profile, so they are here before anyone claims it and stay after someone does. */
+function EmailComplaints({ client, wallet, busy, setBusy, email, emailId, onPublished }: ComplaintProps) {
+  const { reviews, loadError, load } = useReviews(client, emailId)
+  return (
+    <>
+      <ReviewForm
+        wallet={wallet}
+        busy={busy}
+        setBusy={setBusy}
+        placeholder="pi_mock_sam_001"
+        submitReview={(review) => client.submitEmailReview({ ...review, address: wallet.address, email })}
+        onPublished={() => Promise.all([load(), onPublished()])}
+      />
+      <ReviewList client={client} reviews={reviews} loadError={loadError} />
+    </>
   )
 }
 

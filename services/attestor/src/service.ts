@@ -5,6 +5,7 @@ import {
   encodeCurrency,
   encodeReviewDocument,
   entityIdFor,
+  normalizeEmail,
   parseReviewDocument,
   paymentFromJson,
   paymentKeyFor,
@@ -15,6 +16,7 @@ import {
   type ReviewDocument,
 } from '@opidex/protocol'
 import { getAddress, isAddress, isHex, verifyTypedData, type Address, type LocalAccount } from 'viem'
+import type { EmailHasher } from './email-hasher.ts'
 import { ATTESTATION_LIFETIME_SECONDS, requireBytes32, requireObject } from './requests.ts'
 import type { ContentStore, PaymentSource } from './types.ts'
 
@@ -22,6 +24,7 @@ export interface AttestorOptions {
   signer: LocalAccount
   chainId: number
   contract: Address
+  emailId: EmailHasher
   source: PaymentSource
   store: ContentStore
   now?: () => number
@@ -31,13 +34,15 @@ export interface AttestorOptions {
 export class AttestorService {
   readonly #signer: LocalAccount
   readonly #domain: ReturnType<typeof attestationDomain>
+  readonly #emailId: EmailHasher
   readonly #source: PaymentSource
   readonly #store: ContentStore
   readonly #now: () => number
 
-  constructor({ signer, chainId, contract, source, store, now = Date.now }: AttestorOptions) {
+  constructor({ signer, chainId, contract, emailId, source, store, now = Date.now }: AttestorOptions) {
     this.#signer = signer
     this.#domain = attestationDomain(chainId, contract)
+    this.#emailId = emailId
     this.#source = source
     this.#store = store
     this.#now = now
@@ -60,8 +65,12 @@ export class AttestorService {
     if (transaction.status !== 'succeeded') {
       throw new AttestorError('TRANSACTION_NOT_SETTLED', 'This payment has not been completed')
     }
-    if (entityIdFor(this.#source.name, transaction.merchantId) !== entityId) {
-      throw new AttestorError('ENTITY_MISMATCH', 'This payment was made to a different business')
+    const payeeId =
+      transaction.payeeEmail === undefined
+        ? entityIdFor(this.#source.name, transaction.merchantId)
+        : this.#emailId(normalizeEmail(transaction.payeeEmail))
+    if (payeeId !== entityId) {
+      throw new AttestorError('ENTITY_MISMATCH', 'This payment was made to someone else')
     }
 
     const paidAt = Date.parse(transaction.paidAt)

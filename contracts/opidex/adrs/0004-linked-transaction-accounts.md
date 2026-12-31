@@ -2,7 +2,7 @@
 
 ## Status
 
-Draft, proposed 2026-12-30. Not ready to accept: see [Blockers](#blockers). If accepted, it replaces the attestor in [ADR 0002](0002-payment-attestations.md) for Stripe payments. [ADR 0005](0005-symmetric-review-tickets.md) proposes replacing the salted hash and allowing one profile per email account. [ADR 0006](0006-privacy-and-anonymity.md) proposes hiding links and replacing the handle in checkout tags with a code for each seller. [ADR 0008](0008-email-profiles.md) settles these differences for email profiles.
+Draft, proposed 2026-12-30. Not ready to accept: see [Blockers](#blockers). If accepted, it replaces the attestor in [ADR 0002](0002-payment-attestations.md) for Stripe payments. [ADR 0005](0005-symmetric-review-tickets.md) proposes replacing the salted hash and allowing one profile per email account. [ADR 0006](0006-privacy-and-anonymity.md) proposes hiding links and replacing the handle in checkout tags with a code for each seller. [ADR 0008](0008-email-profiles.md) supersedes the parts marked below.
 
 ## Context
 
@@ -31,7 +31,7 @@ One transaction carries both directions:
 | Profile → email account | The profile's transaction contains a salted hash of the email |
 | Email account → profile | The proof shows that the same email account sent a message naming the profile |
 
-- The email itself never goes on-chain.
+- The email itself never goes on-chain. **Superseded by [ADR 0008](0008-email-profiles.md):** the salted hash is now a keyed hash, and the contract does not record whose link it is.
 - A profile can link several email accounts. Either side can end a link, and links expire unless renewed.
 - An optional relay can receive the email and create the proof. It sees the email, but cannot forge a link. Users can always do this without it.
 
@@ -40,6 +40,8 @@ One transaction carries both directions:
 A customer can add their handle to the email they give at checkout, such as `alice+opx-alice_r@example.com`. Providers that support tags deliver it to `alice@example.com`. The merchant sees which profile the payment names, and nothing else in the checkout changes.
 
 ### Claiming a ticket
+
+The rules below for tags and several linked profiles are superseded by [ADR 0008](0008-email-profiles.md): an email account has one claiming profile at a time, so its owner gets the ticket whatever the tag says.
 
 The customer proves that Stripe signed a receipt sent to their linked email account. The proof reveals the business, amount, currency, date, payment key and any Opidex tag, but not the email.
 

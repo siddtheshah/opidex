@@ -45,6 +45,8 @@ Open the URL Vite prints, register a profile, choose **Northwind Movers**, and s
 
 A profile can also belong to an email account. Anyone can create one for any email account, and it stays unclaimed until someone proves that they control the mailbox. One registered profile can claim several email accounts.
 
+Reviews belong to the profile. A customer can complain about someone who has never joined, which creates the unclaimed profile, and whoever claims it later takes over its complaints.
+
 The chain stores a keyed hash instead of the email, and hides which registered profile holds it unless the owner makes that public. Mailboxes are mocked for now. Try `alex@example.com` with the code `mock-alex`, and see [ADR 0008](contracts/opidex/adrs/0008-email-profiles.md) for the design.
 
 ## Workspace

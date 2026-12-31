@@ -70,3 +70,27 @@ test('create an unclaimed email profile, then claim two emails and make one publ
   await find('alex@example.com')
   await expect(profile).toContainText('Unclaimed · 0 complaints')
 })
+
+test('a complaint about an email account creates its unclaimed profile', async ({ page }) => {
+  await page.goto('/')
+  await page.getByLabel('Localnet wallet').selectOption('3')
+  await page.getByLabel('Choose a handle').fill('taylor')
+  await page.getByRole('button', { name: 'Register profile' }).click()
+  await expect(page.getByText('Signed in as @taylor')).toBeVisible()
+
+  await page.getByLabel('Email account').fill('sam@example.com')
+  await page.getByRole('button', { name: 'Find profile' }).click()
+  const profile = page.getByRole('article', { name: 'Profile found' })
+  await expect(profile).toContainText('No profile yet')
+  await page.getByLabel('Transaction ID').fill('pi_mock_sam_001')
+  await page.getByLabel('Title').fill('Fence never built')
+  await page.getByLabel('What went wrong?').fill('Sam took the deposit and stopped answering.')
+  await page.getByRole('button', { name: 'Publish permanently' }).click()
+  await expect(page.getByRole('status')).toHaveText('Your complaint is published.')
+  await expect(profile).toContainText('Unclaimed · 1 complaint')
+
+  await page.getByLabel('the mocked mailbox code').fill('mock-sam')
+  await page.getByRole('button', { name: 'Claim email account' }).click()
+  await expect(profile).toContainText('Claimed, owner hidden (mocked mailbox) · 1 complaint')
+  await expect(page.getByRole('article').filter({ hasText: 'Fence never built' })).toContainText('@taylor · paid $420.00')
+})

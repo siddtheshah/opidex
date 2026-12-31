@@ -2,7 +2,7 @@
 
 ## Status
 
-Draft, proposed 2026-12-30. Not ready to accept: see [Blockers](#blockers). It builds on the email links in [ADR 0004](0004-linked-transaction-accounts.md), which is also a draft, and changes two of its rules. [ADR 0006](0006-privacy-and-anonymity.md) sets the privacy rules, and [ADR 0007](0007-transaction-reports.md) defines how a payment is reported. [ADR 0008](0008-email-profiles.md) builds unclaimed profiles for email accounts, and lets anyone create one.
+Draft, proposed 2026-12-30. Not ready to accept: see [Blockers](#blockers). It builds on the email links in [ADR 0004](0004-linked-transaction-accounts.md), which is also a draft, and changes two of its rules. [ADR 0006](0006-privacy-and-anonymity.md) sets the privacy rules, and [ADR 0007](0007-transaction-reports.md) defines how a payment is reported. [ADR 0008](0008-email-profiles.md) builds unclaimed profiles for email accounts, and supersedes the parts marked below.
 
 ## Context
 
@@ -53,6 +53,8 @@ Every review is negative, so knowing that one was posted is almost as good as re
 
 ### Profiles belong to email accounts and addresses
 
+The first sentence below is superseded by [ADR 0008](0008-email-profiles.md): a review belongs to a **profile**. The email account or address only determines which profile that is.
+
 A review attaches to the reviewed party's email account or address, not to their registered profile. Each email account or address has one profile ID:
 
 - **Address**: the chain and the address itself, which are already public.
@@ -62,7 +64,7 @@ The same email must always give the same ID, or its reviews could not be collect
 
 ### Unclaimed profiles
 
-1. The first review of an email account or address to be opened creates its profile automatically. The reviewed party does not need a registered profile, and its consent is not required.
+1. The first review of an email account or address to be opened creates its profile automatically. The reviewed party does not need a registered profile, and its consent is not required. **Superseded by [ADR 0008](0008-email-profiles.md):** anyone can also create the profile before there is a review.
 2. The profile is marked **Unclaimed**. It never shows the email. It shows a name only if the payment proof contains a business name, and never shows a private person's name.
 3. The owner claims it by linking the email account or address to their registered profile, as in ADR 0004. To link an address, both it and the address of the registered profile sign.
 4. Claiming connects existing and future reviews to the registered profile. For a person, this connection stays hidden from others. It also lets the owner use their own tickets.

@@ -6,9 +6,12 @@ export interface Merchant {
   name: string
 }
 
-export interface SourceTransaction {
+/** Names its payee either as a merchant that the source knows, or only by email. */
+export type SourceTransaction = TransactionDetails &
+  ({ merchantId: string; payeeEmail?: undefined } | { payeeEmail: string; merchantId?: undefined })
+
+interface TransactionDetails {
   id: string
-  merchantId: string
   /** Minor units, such as cents. */
   amount: number
   currency: string

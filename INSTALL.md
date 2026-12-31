@@ -45,6 +45,7 @@ To change a port, copy `.env.example` to `.env`. The web app reads the same file
 | `pi_mock_northwind_pending` | Northwind Movers | Refused: payment not completed |
 | `pi_mock_brightline_001` | Brightline Contracting | Accepted |
 | `pi_mock_voltcart_001`, `pi_mock_voltcart_002` | VoltCart Electronics | Accepted from the client library. It has no profile yet, so the web app doesn't list it. |
+| `pi_mock_sam_001`, `pi_mock_sam_002` | None. Paid to `sam@example.com` | Accepted under **Email profiles**, after you find that email |
 
 Edit [`fixtures/localnet/transactions.json`](fixtures/localnet/transactions.json) and restart the localnet to add more.
 
@@ -57,6 +58,7 @@ Anyone can create a profile for any email account. To claim one, enter the mailb
 | `alex@example.com` | `mock-alex` |
 | `alex@work.example` | `mock-alex-work` |
 | `hello@northwind.example` | `mock-northwind` |
+| `sam@example.com` | `mock-sam` |
 
 Edit [`fixtures/localnet/mailboxes.json`](fixtures/localnet/mailboxes.json) and restart the localnet to add more.
 

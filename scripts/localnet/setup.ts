@@ -27,7 +27,7 @@ console.log(`Opidex localnet is ready.
   Attestor   ${localnet.attestorUrl}
 
 Mocked transactions:
-${localnet.transactions.map((t) => `  ${t.id.padEnd(28)} ${t.merchantId.padEnd(22)} ${t.status}`).join('\n')}
+${localnet.transactions.map((t) => `  ${t.id.padEnd(28)} ${(t.merchantId ?? t.payeeEmail).padEnd(22)} ${t.status}`).join('\n')}
 
 Mocked mailboxes and their access codes:
 ${localnet.mailboxes.map((m) => `  ${m.email.padEnd(28)} ${m.accessCode}`).join('\n')}

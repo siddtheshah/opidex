@@ -1,6 +1,6 @@
-import { createHmac } from 'node:crypto'
 import { AttestorError, attestationDomain, attestationTypes, normalizeEmail } from '@opidex/protocol'
 import type { Address, Hex, LocalAccount } from 'viem'
+import type { EmailHasher } from './email-hasher.ts'
 import { ATTESTATION_LIFETIME_SECONDS, requireBytes32, requireObject } from './requests.ts'
 import type { EmailProfileRelay, MailboxVerifier, SignedEmailClaim } from './types.ts'
 
@@ -8,8 +8,7 @@ export interface EmailProfileOptions {
   signer: LocalAccount
   chainId: number
   contract: Address
-  /** Secret 32-byte key behind every email profile ID. Losing it orphans all of them; leaking it lets anyone test guesses. */
-  hashKey: Uint8Array
+  emailId: EmailHasher
   verifier: MailboxVerifier
   relay: EmailProfileRelay
   now?: () => number
@@ -19,16 +18,15 @@ export interface EmailProfileOptions {
 export class EmailProfileService {
   readonly #signer: LocalAccount
   readonly #domain: ReturnType<typeof attestationDomain>
-  readonly #hashKey: Uint8Array
+  readonly #emailId: EmailHasher
   readonly #verifier: MailboxVerifier
   readonly #relay: EmailProfileRelay
   readonly #now: () => number
 
-  constructor({ signer, chainId, contract, hashKey, verifier, relay, now = Date.now }: EmailProfileOptions) {
-    if (hashKey.length !== 32) throw new Error('The email hash key must be 32 bytes')
+  constructor({ signer, chainId, contract, emailId, verifier, relay, now = Date.now }: EmailProfileOptions) {
     this.#signer = signer
     this.#domain = attestationDomain(chainId, contract)
-    this.#hashKey = hashKey
+    this.#emailId = emailId
     this.#verifier = verifier
     this.#relay = relay
     this.#now = now
@@ -86,10 +84,6 @@ export class EmailProfileService {
     const ownerHash = requireBytes32(body.ownerHash, 'ownerHash')
     await this.#relay.release(emailId, ownerHash, requireBytes32(body.releaseKey, 'releaseKey'))
     return { emailId }
-  }
-
-  #emailId(email: string): Hex {
-    return `0x${createHmac('sha256', this.#hashKey).update(`opidex:email:${email}`).digest('hex')}`
   }
 }
 

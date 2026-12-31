@@ -1,5 +1,6 @@
 export * from './arweave-store.ts'
 export * from './chain-relay.ts'
+export * from './email-hasher.ts'
 export * from './email-service.ts'
 export * from './http.ts'
 export * from './mock-mailboxes.ts'

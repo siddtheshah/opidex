@@ -16,7 +16,7 @@ Rules for agents working in `opidex`.
 
 Use these words the same way in code, docs and the app.
 
-- **Profile**: an Opidex record on-chain. A registered profile has a handle. Business and email profiles exist before anyone claims them.
+- **Profile**: an Opidex record on-chain. A registered profile has a handle. Business and email profiles exist before anyone claims them. Reviews always belong to a profile, never to an account.
 - **Account**: an email account, and nothing else. Its name, such as `alex@example.com`, is an **email**.
 - **Address**: an on-chain address, and nothing else. A **wallet** is the software that holds its keys.
 

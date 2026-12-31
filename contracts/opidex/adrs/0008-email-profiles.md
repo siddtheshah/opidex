@@ -12,6 +12,8 @@ The project owner asked for three things:
 - Anyone can create an unclaimed profile for an email account or address they do not control.
 - Whoever controls it can claim that profile later.
 
+They later added that reviews belong to profiles, not accounts. Unclaimed profiles exist so that one side can be reviewed before it joins.
+
 The earlier drafts pull in different directions:
 
 | Question | Drafts | Settled here |
@@ -19,8 +21,9 @@ The earlier drafts pull in different directions:
 | How is an email stored? | Salted hash (0004), keyed hash (0005) | Keyed hash. A salted one cannot collect reviews before a claim |
 | Registered profiles per email account | Several (0004), one (0005) | One at a time |
 | What is a profile? | One per email account or address (0005), but owners have several | One per email account. A registered profile can claim any number of them |
+| What does a review belong to? | The email account or address (0005) | The profile. The email account only determines which profile that is |
 | Is the link public? | Recorded by the contract (0004), hidden (0006) | Hidden, unless the owner publishes it |
-| Who creates unclaimed profiles? | The first opened review (0005) | Anyone. A first review can still do it later |
+| Who creates unclaimed profiles? | The first opened review (0005) | The first review, or anyone directly |
 
 ADR 0004's tag rule needed the contract to know whether two profiles share an email account, which its salted hashes hid. With one registered profile per email account, that question no longer comes up.
 
@@ -40,6 +43,13 @@ This version covers email accounts only.
 - Only the ID goes on-chain. The app shows no name or email for a profile, because a creator could otherwise attach any text to a stranger.
 - Anyone who knows an email can ask the attestor for its ID and find the profile.
 
+### Reviews belong to profiles
+
+- A payment can name its payee by email. A review of that payment goes to the email account's profile, and creates an unclaimed one if there is none. The payee does not have to join or agree.
+- Claiming a profile takes over its reviews. Nobody can claim the profile without them.
+- Releasing, replacing or losing a claim leaves the reviews on the profile. The same email always leads to the same profile, so its owner cannot start again with a clean one.
+- When an owner publishes several profiles, the app shows their combined complaint count.
+
 ### Creating
 
 Anyone can ask for a profile for any valid email. The attestor signs the ID, so nobody can fill the contract with invented ones. The profile starts **Unclaimed**. It is permanent.
@@ -55,7 +65,6 @@ Anyone can ask for a profile for any valid email. The attestor signs the ID, so 
 - **The mailbox decides**: a newer proof replaces the current claim. This covers lost wallets, and lets the mailbox owner end a link, as ADR 0004 requires.
 - **Expiry**: a claim lasts 365 days, then the profile is unclaimed until someone proves control again. The length is a placeholder, because ADR 0004 leaves it open.
 - **Release**: the owner can end their claim at any time. This needs the release key, which nobody else learns, even from a published link. It does not reveal their address.
-- **Reviews stay** through claiming, release, replacement and expiry.
 
 ### Going public
 
@@ -86,7 +95,9 @@ The profile ID of an address can be the chain and the address itself, which are 
 - **Attestor**: one service holds the hash key, sees every email it is asked about, and could sign a false claim. It cannot remove a profile or its reviews. ADR 0005 replaces it with several operators that never see the email.
 - **Hash key**: if it leaks, anyone can test guessed emails. If it is lost, no email profile can be found again.
 - **Mailbox takeover**: whoever breaks into a mailbox can take its claim. The real owner can take it back the same way.
-- **Unwanted profiles**: a person cannot prevent or delete a profile for their email account. It shows only that someone looked them up.
+- **Unwanted profiles**: a person cannot prevent or delete a profile for their email account. Without reviews, it shows only that someone looked them up.
+- **Unconfirmed payees**: ADR 0005 labels a review whose payee did not confirm the payment, and leaves it out of totals. That is not built, so these reviews count like any other.
+- **Mailbox changes hands**: the next owner of an email account claims its profile with the old reviews.
 - **Spam**: each creation costs the relay gas. There is no rate limit yet.
 - **Timing**: someone who registers and claims within the same minute can be guessed. The attestor can also compare network connections.
 - **Blockchain gateway**: the app reads the handle behind an address and the email profile through the same gateway, whose operator can connect the two. Users need a gateway they trust, or their own.
@@ -99,11 +110,11 @@ The profile ID of an address can be the chain and the address itself, which are 
 
 1. **Real proof of control**: signed messages, with the open questions in ADR 0004.
 2. **Shared hash key**: blocker 4 in ADR 0005.
-3. **Legal review**: blocker 5 in ADR 0005 also covers profiles that strangers create.
+3. **Legal review**: blocker 5 in ADR 0005 also covers profiles that strangers create, and one-sided reviews of people known only by email.
 4. **Using a hidden link**: a ticket must work without showing its owner, as in ADR 0006. A commitment only lets the owner reveal it.
 
 ## Consequences
 
-- Payments do not name email accounts yet, so email profiles have no complaints until a payment source does. The contract can already store them.
+- Localnet has mocked payments to an email. A real payment source must prove the payee's email before its reviews can count.
 - The contract has to be deployed again. On localnet this happens on every start.
 - The attestor now also holds the hash key and pays for relayed transactions.

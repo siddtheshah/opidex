@@ -81,9 +81,12 @@ export interface EmailProfileClaim {
   publicOwner: { address: Address; handle: string } | null
 }
 
-export interface SubmitReviewInput {
-  address: Address
+export interface SubmitReviewInput extends ReviewInput {
   entityId: Hex
+}
+
+export interface ReviewInput {
+  address: Address
   transactionId: string
   title: string
   body: string
@@ -209,7 +212,17 @@ export class OpidexClient {
    * Attests the payment, stores the text on Arweave, checks the stored bytes, then records the review.
    * An unopened entity gets its profile first.
    */
-  async submitReview(input: SubmitReviewInput): Promise<{ arweaveTxId: string }> {
+  submitReview(input: SubmitReviewInput): Promise<{ arweaveTxId: string }> {
+    return this.#submitReview(input, () => this.openEntity(input.address, input.entityId))
+  }
+
+  /** Reviews a payee that is known only by email. If the email has no profile, this creates an unclaimed one. */
+  async submitEmailReview({ email, ...input }: ReviewInput & { email: string }): Promise<{ arweaveTxId: string }> {
+    const { emailId } = await this.lookUpEmail(email)
+    return this.#submitReview({ ...input, entityId: emailId }, () => this.createEmailProfile(email))
+  }
+
+  async #submitReview(input: SubmitReviewInput, openProfile: () => Promise<unknown>): Promise<{ arweaveTxId: string }> {
     const { address, entityId } = input
     if (!(await this.handleOf(address))) throw new Error('Register a profile before submitting a review')
 
@@ -227,7 +240,7 @@ export class OpidexClient {
     if (used) throw new Error('This transaction already has a review')
     if (!(await this.getEntity(entityId))) {
       try {
-        await this.openEntity(address, entityId)
+        await openProfile()
       } catch (error) {
         // Another reviewer may have opened the same profile first, which is just as good.
         if (!(await this.getEntity(entityId))) throw error
