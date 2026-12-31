@@ -251,6 +251,9 @@ test('a one-sided review creates an unclaimed profile, and claiming the profile 
   await assert.rejects(client.submitEmailReview({ ...review, transactionId: 'pi_mock_northwind_001' }), {
     code: 'ENTITY_MISMATCH',
   })
+  await assert.rejects(client.submitEmailReview({ ...review, title: '   ', transactionId: 'pi_mock_sam_001' }), {
+    message: 'Review title is required',
+  })
   assert.equal((await client.lookUpEmail(sam)).profile, null, 'a refused review must not create a profile')
 
   const { arweaveTxId } = await client.submitEmailReview({ ...review, transactionId: 'pi_mock_sam_001' })
@@ -264,6 +267,15 @@ test('a one-sided review creates an unclaimed profile, and claiming the profile 
   // The payment names a tagged spelling of the same email. The review lands on the claimed profile.
   await client.submitEmailReview({ ...review, address: jordan, transactionId: 'pi_mock_sam_002' })
   assert.deepEqual((await client.listReviews(emailId)).map(({ handle }) => handle), ['casey', 'jordan'])
+
+  // Of three claimed emails, only the two published ones are shown as belonging together.
+  const work = await client.claimEmail(taylor, 'alex@work.example', 'mock-alex-work')
+  await client.claimEmail(taylor, 'hello@northwind.example', 'mock-northwind')
+  await client.publishEmailLink(taylor, emailId)
+  await client.publishEmailLink(taylor, work.id)
+  const shown = (await client.listPublicEmails(taylor)).map(({ id, reviewCount }) => [id, reviewCount])
+  assert.deepEqual(shown.sort(), [[emailId, 2], [work.id, 0]].sort())
+
   await client.releaseEmail(taylor, emailId)
   const released = await client.getEmailProfile(emailId)
   assert.deepEqual([released?.claim, released?.reviewCount], [null, 2])

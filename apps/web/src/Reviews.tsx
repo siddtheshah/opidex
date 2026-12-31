@@ -84,6 +84,8 @@ export function ReviewForm({ wallet, busy, setBusy, placeholder, submitReview, o
   const [transactionId, setTransactionId] = useState('')
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')
+  // `busy` also covers transactions elsewhere on the page.
+  const [submitting, setSubmitting] = useState(false)
   const [result, setResult] = useState<{ error: boolean; message: string } | null>(null)
 
   if (!wallet.handle) return <p className="card">Register a profile above to submit a complaint.</p>
@@ -91,6 +93,7 @@ export function ReviewForm({ wallet, busy, setBusy, placeholder, submitReview, o
   async function submit(event: FormEvent) {
     event.preventDefault()
     setBusy(true)
+    setSubmitting(true)
     setResult(null)
     try {
       await submitReview({ transactionId, title, body })
@@ -103,6 +106,7 @@ export function ReviewForm({ wallet, busy, setBusy, placeholder, submitReview, o
       return
     } finally {
       setBusy(false)
+      setSubmitting(false)
     }
     // Reloading can wait on a slow gateway, so it runs after the page is unlocked.
     await onPublished()
@@ -140,7 +144,7 @@ export function ReviewForm({ wallet, busy, setBusy, placeholder, submitReview, o
         This is public and permanent. It can never be edited or deleted, by you or by Opidex. Leave out private details.
       </p>
       <button className="primary" disabled={busy}>
-        {busy ? 'Publishing…' : 'Publish permanently'}
+        {submitting ? 'Publishing…' : 'Publish permanently'}
       </button>
       {result && (
         <p className={result.error ? 'error' : 'success'} role={result.error ? 'alert' : 'status'}>

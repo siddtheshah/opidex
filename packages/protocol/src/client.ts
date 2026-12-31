@@ -238,14 +238,6 @@ export class OpidexClient {
       args: [payment.paymentKey],
     })
     if (used) throw new Error('This transaction already has a review')
-    if (!(await this.getEntity(entityId))) {
-      try {
-        await openProfile()
-      } catch (error) {
-        // Another reviewer may have opened the same profile first, which is just as good.
-        if (!(await this.getEntity(entityId))) throw error
-      }
-    }
 
     const document: ReviewDocument = {
       schema: 'opidex-review/1',
@@ -258,6 +250,16 @@ export class OpidexClient {
     const { arweaveTxId } = await this.#post<{ arweaveTxId: string }>('/v1/reviews', { ...attested, document })
     if (hashContent(await this.#fetchContent(arweaveTxId)) !== contentHash) {
       throw new Error('The text stored on Arweave does not match the submitted review')
+    }
+
+    // A profile is permanent, so it is opened only once the review itself is known to be good.
+    if (!(await this.getEntity(entityId))) {
+      try {
+        await openProfile()
+      } catch (error) {
+        // Another reviewer may have opened the same profile first, which is just as good.
+        if (!(await this.getEntity(entityId))) throw error
+      }
     }
 
     await this.#send(address, () =>
