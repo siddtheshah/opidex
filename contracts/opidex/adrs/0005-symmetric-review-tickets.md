@@ -2,16 +2,16 @@
 
 ## Status
 
-Draft, proposed 2026-12-30. Not ready to accept: see [Blockers](#blockers). It builds on the email links in [ADR 0004](0004-linked-transaction-accounts.md), which is also a draft, and changes two of its rules. [ADR 0006](0006-privacy-and-anonymity.md) sets the privacy rules, and [ADR 0007](0007-transaction-reports.md) defines how a payment is reported.
+Draft, proposed 2026-12-30. Not ready to accept: see [Blockers](#blockers). It builds on the email links in [ADR 0004](0004-linked-transaction-accounts.md), which is also a draft, and changes two of its rules. [ADR 0006](0006-privacy-and-anonymity.md) sets the privacy rules, and [ADR 0007](0007-transaction-reports.md) defines how a payment is reported. [ADR 0008](0008-email-profiles.md) builds unclaimed profiles for email accounts, and supersedes the parts marked below.
 
 ## Context
 
 Today only the customer can review, and only a business can have a profile. But both sides of a payment can behave badly, and both can be identified the same way:
 
-- [ADR 0004](0004-linked-transaction-accounts.md) links an Opidex account and an email address in both directions.
-- A payment proof can name each side by email address, or by wallet address for an on-chain payment.
+- [ADR 0004](0004-linked-transaction-accounts.md) links an Opidex profile and an email account in both directions.
+- A payment proof can name each side by email account, or by address for an on-chain payment.
 
-Together these connect a payment to an Opidex account on each side. The other side may not have joined Opidex yet, and that must not protect it from a review.
+Together these connect a payment to an Opidex profile on each side. The other side may not have joined Opidex yet, and that must not protect it from a review.
 
 ## Decision
 
@@ -21,8 +21,8 @@ A **ticket** is the right to review one payment. Each proven payment creates two
 
 | Ticket | Used by | Reviews |
 | --- | --- | --- |
-| Payer's | Account linked to the payer's address | Payee |
-| Payee's | Account linked to the payee's address | Payer |
+| Payer's | Profile linked to the payer's email account or address | Payee |
+| Payee's | Profile linked to the payee's email account or address | Payer |
 
 - The contract marks tickets as used by payment key and side, so neither side can use up the other's.
 - Both tickets follow the same rules: one permanent, negative review, with the same deadline.
@@ -51,36 +51,38 @@ Every review is negative, so knowing that one was posted is almost as good as re
 - **Unreadable entries are ignored** and use up their placeholder.
 - **There is no early opening**, even when both sides have posted, because that would reveal that both had.
 
-### Profiles belong to addresses
+### Profiles belong to email accounts and addresses
 
-A review attaches to the reviewed party's email or wallet address, not to an Opidex account. Each address has one profile ID:
+The first sentence below is superseded by [ADR 0008](0008-email-profiles.md): a review belongs to a **profile**. The email account or address only determines which profile that is.
 
-- **Wallet**: the chain and the address, which are already public.
-- **Email**: a keyed hash of the normalized address. Normalizing puts it in lowercase and removes any `+tag`, so tags cannot create extra profiles.
+A review attaches to the reviewed party's email account or address, not to their registered profile. Each email account or address has one profile ID:
 
-The same email address must always give the same ID, or its reviews could not be collected before it is claimed. This replaces the salted hash in ADR 0004. The hash needs a secret key because anyone could test guessed addresses against a plain one. Several independent operators hold shares of the key. They compute an ID without seeing the address, and return a proof that the contract can check.
+- **Address**: the chain and the address itself, which are already public.
+- **Email account**: a keyed hash of the normalized email. Normalizing puts it in lowercase and removes any `+tag`, so tags cannot create extra profiles.
+
+The same email must always give the same ID, or its reviews could not be collected before it is claimed. This replaces the salted hash in ADR 0004. The hash needs a secret key because anyone could test guessed emails against a plain one. Several independent operators hold shares of the key. They compute an ID without seeing the email, and return a proof that the contract can check.
 
 ### Unclaimed profiles
 
-1. The first review of an address to be opened creates its profile automatically. The reviewed party does not need an account, and its consent is not required.
-2. The profile is marked **Unclaimed**. It never shows the email address. It shows a name only if the payment proof contains a business name, and never shows a private person's name.
-3. The owner claims it by linking the address to an Opidex account, as in ADR 0004. For a wallet, both the wallet and the account sign.
-4. Claiming connects existing and future reviews to the account. For a person, this connection stays hidden from others. It also lets the owner use their own tickets.
+1. The first review of an email account or address to be opened creates its profile automatically. The reviewed party does not need a registered profile, and its consent is not required. **Superseded by [ADR 0008](0008-email-profiles.md):** anyone can also create the profile before there is a review.
+2. The profile is marked **Unclaimed**. It never shows the email. It shows a name only if the payment proof contains a business name, and never shows a private person's name.
+3. The owner claims it by linking the email account or address to their registered profile, as in ADR 0004. To link an address, both it and the address of the registered profile sign.
+4. Claiming connects existing and future reviews to the registered profile. For a person, this connection stays hidden from others. It also lets the owner use their own tickets.
 
-Claiming removes nothing. If a link ends or expires, the profile becomes unclaimed again and keeps its reviews. An address has one claiming account at a time, which replaces the ADR 0004 rule that allowed several.
+Claiming removes nothing. If a link ends or expires, the profile becomes unclaimed again and keeps its reviews. An email account or address has one claiming profile at a time, which replaces the ADR 0004 rule that allowed several.
 
 ### Confirmed and unconfirmed parties
 
-A payment can name someone who had no part in it. A seller can type a stranger's email at checkout, and anyone can send a small amount to a stranger's wallet. Each review therefore records whether the reviewed party took part:
+A payment can name someone who had no part in it. A seller can type a stranger's email at checkout, and anyone can send a small amount to a stranger's address. Each review therefore records whether the reviewed party took part:
 
 | Reviewed party | Confirmed by the payment itself? |
 | --- | --- |
-| Business charging through its Stripe account | Yes |
-| Customer named by an email address | No, the address was only typed |
-| Wallet that sent the payment | Yes, it signed |
-| Wallet that received the payment | No |
+| Business charging through its Stripe merchant ID | Yes |
+| Customer named by an email | No, the email was only typed |
+| Address that sent the payment | Yes, it signed |
+| Address that received the payment | No |
 
-An unconfirmed party becomes confirmed by accepting the payment from its linked account, or by using its own ticket for it. Claiming a profile does not confirm its payments.
+An unconfirmed party becomes confirmed by accepting the payment from its linked profile, or by using its own ticket for it. Claiming a profile does not confirm its payments.
 
 Unconfirmed reviews are published with a label, but do not count in totals or rankings. A seller who wants its ticket to count can ask the customer to accept the payment at checkout.
 
@@ -88,16 +90,16 @@ Unconfirmed reviews are published with a label, but do not count in totals or ra
 
 - **Customer reviews only**: simpler, and avoids permanent records about private people. It gives sellers no answer to customers who defraud them.
 - **Hold reviews until the other side joins**: nobody would join to receive a complaint.
-- **Plain hash of the email address**: needs no operators, but exposes addresses to guessing. That conflicts with keeping customer details off-chain.
-- **A different salted hash for each review**: the most private, but reviews of one address could not be grouped before it is claimed, and the owner could leave some out.
-- **Attach reviews to accounts**: a party could drop its reviews by changing accounts.
+- **Plain hash of the email**: needs no operators, but exposes emails to guessing. That conflicts with keeping customer details off-chain.
+- **A different salted hash for each review**: the most private, but reviews of one email account could not be grouped before it is claimed, and the owner could leave some out.
+- **Attach reviews to registered profiles**: a party could drop its reviews by registering a new one.
 - **Publish reviews immediately**: warns others sooner, but lets the second side answer in anger or stay silent out of fear.
 - **Open as soon as both sides have posted**: faster, but each side could post just to find out whether the other had.
 - **One sealed entry, with no placeholder**: simpler, but posting would itself announce a complaint.
 - **Placeholder only when the user wants to review**: has the same problem one step earlier.
 - **Author opens the review**: needs no timelock network, but an author could read the other review first and then keep their own closed.
 - **Keep the author anonymous to the other party**: not realistic, because the other party knows the payment and can recognize the complaint.
-- **Count every review**: a stranger could damage any address for the price of a small payment.
+- **Count every review**: a stranger could damage any profile for the price of a small payment.
 
 ## Threats and limits
 
@@ -107,20 +109,20 @@ Unconfirmed reviews are published with a label, but do not count in totals or ra
 - **Late warnings**: nobody sees a complaint until the deadline, so a dishonest seller can keep finding customers in the meantime.
 - **Late problems**: faults that appear after the deadline cannot be reviewed.
 - **Timelock network**: if enough of its operators cooperate, they can open reviews early. If it shuts down, sealed reviews may never open.
-- **Private people**: an unclaimed profile is a permanent record about someone who never agreed to it. Privacy, defamation and consumer reporting law may apply, and a hash of an email address may still be personal data.
-- **Guessing**: anyone who knows an address can ask the operators for its ID and see its reviews. This is how lookup works, but it needs rate limits. If the key leaks, every address can be tested by guessing.
+- **Private people**: an unclaimed profile is a permanent record about someone who never agreed to it. Privacy, defamation and consumer reporting law may apply, and a hash of an email may still be personal data.
+- **Guessing**: anyone who knows an email can ask the operators for its ID and see its reviews. This is how lookup works, but it needs rate limits. If the key leaks, every email can be tested by guessing.
 - **Operators**: if too many go offline, new email profiles and links stop. The key cannot be replaced without changing every ID.
-- **Abandoning an address**: a new email address or wallet starts with no reviews. This is easier for customers than for businesses.
-- **Address changes hands**: a reassigned address or expired domain gives its next owner the old reviews.
+- **Starting over**: a new email account or address starts with no reviews. This is easier for customers than for businesses.
+- **Email account changes hands**: a reassigned email or expired domain gives its next owner the old reviews.
 - **Recognition by others**: the week and rounded amount may still identify someone, as may the text itself. If two parties review each other in the same week, others can guess that the reviews share a payment.
 - **Disclosure by the other party**: it knows who the author is and can tell others. Opidex cannot prevent this.
-- **On-chain sellers**: a dishonest seller can leave its wallet unconfirmed, so complaints against it do not count.
-- **Intermediaries**: an exchange, router or payment contract may appear as a party. Only direct transfers between two wallets qualify at first.
+- **On-chain sellers**: a dishonest seller can leave its address unconfirmed, so complaints against it do not count.
+- **Intermediaries**: an exchange, router or payment contract may appear as a party. Only direct transfers between two addresses qualify at first.
 
 ## Blockers
 
-1. **Naming the business**: a Stripe receipt is sent to the customer, so it should prove the customer's address. It may show only a support email for the business, which the business can type freely. That could direct reviews at someone else. The receipt must prove an identity Stripe controls, such as the Stripe account ID. A business profile would then use that ID, and claiming it would need proof of controlling the account.
-2. **Proof for the seller**: the seller does not receive the customer's receipt. It needs its own signed evidence that contains the customer's address and the same payment ID.
+1. **Naming the business**: a Stripe receipt is sent to the customer, so it should prove the customer's email. It may show only a support email for the business, which the business can type freely. That could direct reviews at someone else. The receipt must prove an identity Stripe controls, such as the Stripe merchant ID. A business profile would then use that ID, and claiming it would need proof of controlling that merchant.
+2. **Proof for the seller**: the seller does not receive the customer's receipt. It needs its own signed evidence that contains the customer's email and the same payment ID.
 3. **Hidden posting**: a prototype must show that placeholders and entries cannot be connected before the deadline, and that the proofs run in an ordinary browser. Someone must pay the relay without identifying the author.
 4. **Shared hash key**: computing an ID and checking it inside the email proof must work in an ordinary browser.
 5. **Legal review**: a lawyer must approve permanent reviews of private people before this is built.
@@ -130,9 +132,9 @@ Unconfirmed reviews are published with a label, but do not count in totals or ra
 
 - Is 60 days long enough for services paid in advance?
 - How many placeholders does a week need before posting is safely hidden? Should the app hold back or warn below that number?
-- Should reviews of customers be public, or visible only to someone who already knows the address?
+- Should reviews of customers be public, or visible only to someone who already knows the email or address?
 - How can a complaint about an unconfirmed on-chain seller count? A minimum payment or burned fee would make abuse expensive, but not impossible.
-- How does the reviewed party learn about an unclaimed profile, given that Opidex does not hold its email address?
+- How does the reviewed party learn about an unclaimed profile, given that Opidex does not store its email?
 
 ## Consequences
 

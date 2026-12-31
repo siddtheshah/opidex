@@ -8,9 +8,11 @@ import {
   arweaveIdToHex,
   decodeCurrency,
   encodeCurrency,
+  emailLinkKeys,
   encodeReviewDocument,
   entityIdFor,
   hashContent,
+  normalizeEmail,
   OpidexClient,
   parseReviewDocument,
   paymentKeyFor,
@@ -74,3 +76,36 @@ test('a stopped attestor behind a proxy gives a clear error', async (t) => {
     message: 'The attestor is not available (HTTP 502)',
   })
 })
+
+test('every spelling of an email gives one normalized form', () => {
+  for (const email of ['alex@example.com', ' Alex@Example.COM ', 'alex+opx-casey@example.com', 'alex+a+b@example.com']) {
+    assert.equal(normalizeEmail(email), 'alex@example.com')
+  }
+  assert.equal(normalizeEmail("a.o'neil@mail.example.co"), "a.o'neil@mail.example.co")
+})
+
+test('invalid emails are rejected without repeating them', () => {
+  const invalid = [
+    '', 'secret', 'secret@', '@example.com', '+secret@example.com', 'secret@localhost', 'a@secret@example.com',
+    '.secret@example.com', 'sec..ret@example.com', 'sec ret@example.com', 'sеcret@example.com', 'secret@-example.com',
+    `${'s'.repeat(65)}@example.com`,
+  ]
+  for (const email of invalid) {
+    assert.throws(() => normalizeEmail(email), (error: Error) => {
+      assert.match(error.message, /^Enter a valid email account/)
+      assert.ok(!error.message.includes('secret'))
+      return true
+    })
+  }
+})
+
+test('each claim of an email has its own keys', () => {
+  const secret = hashContent(new Uint8Array([1]))
+  const [first, second] = [emailIdFor('a'), emailIdFor('b')]
+  const owner = `0x${'11'.repeat(20)}` as const
+  const keys = (id: typeof first, claimNumber: bigint) => Object.values(emailLinkKeys(secret, owner, id, claimNumber))
+  assert.deepEqual(keys(first, 1n), keys(first, 1n))
+  assert.equal(new Set([...keys(first, 1n), ...keys(first, 2n), ...keys(second, 1n)]).size, 15)
+})
+
+const emailIdFor = (text: string) => hashContent(new TextEncoder().encode(text))

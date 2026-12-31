@@ -1,0 +1,6 @@
+[
+  { "email": "alex@example.com", "accessCode": "mock-alex" },
+  { "email": "alex@work.example", "accessCode": "mock-alex-work" },
+  { "email": "hello@northwind.example", "accessCode": "mock-northwind" },
+  { "email": "sam@example.com", "accessCode": "mock-sam" }
+]

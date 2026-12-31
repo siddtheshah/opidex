@@ -12,6 +12,16 @@ Rules for agents working in `opidex`.
 - **Failures**: never hide an error to make a check pass. Reject invalid input where it enters.
 - **Decisions**: record changes to the trust model, stored data or chain choice as an [ADR](contracts/opidex/adrs/README.md).
 
+## Terms
+
+Use these words the same way in code, docs and the app.
+
+- **Profile**: an Opidex record on-chain. A registered profile has a handle. Business and email profiles exist before anyone claims them. Reviews always belong to a profile, never to an account.
+- **Account**: an email account, and nothing else. Its name, such as `alex@example.com`, is an **email**.
+- **Address**: an on-chain address, and nothing else. A **wallet** is the software that holds its keys.
+
+Names that belong to a library stay as they are, such as viem's `account` option.
+
 ## Product invariants
 
 A change that breaks one of these needs a new ADR first.

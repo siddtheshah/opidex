@@ -10,11 +10,11 @@ Reviews must outlive any pressure on the host. The design notes left the chain o
 
 ## Decision
 
-- An Ethereum contract holds accounts, profiles, used payments and review records.
+- An Ethereum contract holds profiles, used payments and review records.
 - Arweave holds the review text as a small JSON document.
 - Each on-chain review stores the Arweave transaction ID and the SHA-256 hash of the exact bytes. Readers check the hash, so they don't have to trust a gateway.
 - The contract has no owner, pause, upgrade, edit or delete function. Changing the rules means deploying a new contract that everyone can see.
-- Accounts are Ethereum addresses with a unique, permanent handle.
+- Anyone can register a profile, which belongs to an Ethereum address and has a unique, permanent handle.
 
 The contract uses only standard EVM features, so it can run on mainnet or an L2 such as Base.
 

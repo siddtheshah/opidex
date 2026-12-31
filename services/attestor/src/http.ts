@@ -1,14 +1,23 @@
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import { AttestorError, type AttestorErrorCode, type Deployment } from '@opidex/protocol'
+import type { EmailProfileService } from './email-service.ts'
 import type { AttestorService } from './service.ts'
 
 const MAX_BODY_BYTES = 64 * 1024
 
-export function createAttestorServer(service: AttestorService, deployment: Deployment): Server {
+export function createAttestorServer(
+  service: AttestorService,
+  emails: EmailProfileService,
+  deployment: Deployment,
+): Server {
   const routes: Record<string, (body: unknown) => Promise<unknown>> = {
     '/v1/payments/attest': (body) => service.attestPayment(body),
     '/v1/entities/attest': (body) => service.attestEntity(body),
     '/v1/reviews': (body) => service.storeReview(body),
+    '/v1/emails/lookup': (body) => emails.lookUp(body),
+    '/v1/emails/open': (body) => emails.open(body),
+    '/v1/emails/claim': (body) => emails.claim(body),
+    '/v1/emails/release': (body) => emails.release(body),
   }
 
   const handle = async (request: IncomingMessage): Promise<{ status: number; body: unknown }> => {

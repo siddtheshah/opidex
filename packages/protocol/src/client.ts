@@ -2,6 +2,9 @@ import {
   createPublicClient,
   createWalletClient,
   http,
+  keccak256,
+  zeroAddress,
+  zeroHash,
   type Address,
   type Hex,
   type PublicClient,
@@ -15,6 +18,12 @@ import {
   type AttestedPayment,
   type ProofType,
 } from './attestation.ts'
+import {
+  emailLinkKeys,
+  emailLinkSecretMessage,
+  type EmailLinkKeys,
+  type EmailProofType,
+} from './email.ts'
 import { AttestorError, type AttestorErrorCode } from './errors.ts'
 import { opidexAbi } from './generated/abi.ts'
 import {
@@ -54,9 +63,30 @@ export interface PublishedReview {
   documentError: string | null
 }
 
-export interface SubmitReviewInput {
-  account: Address
+/** A profile that belongs to an email account. Only a keyed hash of the email is public. */
+export interface EmailProfile {
+  id: Hex
+  reviewCount: number
+  /** Number of claims so far. It stays when a claim ends. */
+  claimCount: bigint
+  /** Null while nobody holds the profile. */
+  claim: EmailProfileClaim | null
+}
+
+export interface EmailProfileClaim {
+  commitment: Hex
+  expiresAt: number
+  proofType: EmailProofType
+  /** The profile behind the claim, if its owner chose to be public. */
+  publicOwner: { address: Address; handle: string } | null
+}
+
+export interface SubmitReviewInput extends ReviewInput {
   entityId: Hex
+}
+
+export interface ReviewInput {
+  address: Address
   transactionId: string
   title: string
   body: string
@@ -67,7 +97,7 @@ const CONTENT_TIMEOUT_MS = 10_000
 const ATTESTOR_TIMEOUT_MS = 30_000
 
 /**
- * Reads and writes Opidex. Writes go through accounts that the RPC node itself unlocks,
+ * Reads and writes Opidex. Writes go through addresses that the RPC node itself unlocks,
  * which only a local development chain offers. Injected wallets are tracked in TASKLIST.md.
  */
 export class OpidexClient {
@@ -75,6 +105,7 @@ export class OpidexClient {
   readonly #attestorUrl: string
   readonly #public: PublicClient
   readonly #contentTimeoutMs: number
+  readonly #linkSecrets = new Map<Address, Promise<Hex>>()
 
   constructor(deployment: Deployment, attestorUrl: string, contentTimeoutMs = CONTENT_TIMEOUT_MS) {
     this.deployment = deployment
@@ -91,22 +122,22 @@ export class OpidexClient {
     return { address: this.deployment.contract, abi: opidexAbi } as const
   }
 
-  localAccounts(): Promise<readonly Address[]> {
+  localAddresses(): Promise<readonly Address[]> {
     return createWalletClient({ transport: http(this.deployment.rpcUrl) }).getAddresses()
   }
 
-  /** Returns null when the address has not registered. */
-  async handleOf(account: Address): Promise<string | null> {
-    const handle = await this.#public.readContract({ ...this.#contract, functionName: 'handleOf', args: [account] })
+  /** Returns null when the address has no registered profile. */
+  async handleOf(address: Address): Promise<string | null> {
+    const handle = await this.#public.readContract({ ...this.#contract, functionName: 'handleOf', args: [address] })
     return handle || null
   }
 
-  async registerAccount(account: Address, handle: string): Promise<void> {
-    await this.#send(account, () =>
+  async registerProfile(address: Address, handle: string): Promise<void> {
+    await this.#send(address, () =>
       this.#public.simulateContract({
         ...this.#contract,
-        account,
-        functionName: 'registerAccount',
+        account: address,
+        functionName: 'registerProfile',
         args: [handle],
       }),
     )
@@ -132,12 +163,12 @@ export class OpidexClient {
   }
 
   /** Opens an unofficial profile for a merchant that the attestor recognizes. */
-  async openEntity(account: Address, entityId: Hex): Promise<void> {
+  async openEntity(address: Address, entityId: Hex): Promise<void> {
     const entity = await this.#post<AttestedEntity>('/v1/entities/attest', { entityId })
-    await this.#send(account, () =>
+    await this.#send(address, () =>
       this.#public.simulateContract({
         ...this.#contract,
-        account,
+        account: address,
         functionName: 'openEntity',
         args: [entity.entityId, entity.name, entity.signature],
       }),
@@ -181,14 +212,24 @@ export class OpidexClient {
    * Attests the payment, stores the text on Arweave, checks the stored bytes, then records the review.
    * An unopened entity gets its profile first.
    */
-  async submitReview(input: SubmitReviewInput): Promise<{ arweaveTxId: string }> {
-    const { account, entityId } = input
-    if (!(await this.handleOf(account))) throw new Error('Register an account before submitting a review')
+  submitReview(input: SubmitReviewInput): Promise<{ arweaveTxId: string }> {
+    return this.#submitReview(input, () => this.openEntity(input.address, input.entityId))
+  }
+
+  /** Reviews a payee that is known only by email. If the email has no profile, this creates an unclaimed one. */
+  async submitEmailReview({ email, ...input }: ReviewInput & { email: string }): Promise<{ arweaveTxId: string }> {
+    const { emailId } = await this.lookUpEmail(email)
+    return this.#submitReview({ ...input, entityId: emailId }, () => this.createEmailProfile(email))
+  }
+
+  async #submitReview(input: SubmitReviewInput, openProfile: () => Promise<unknown>): Promise<{ arweaveTxId: string }> {
+    const { address, entityId } = input
+    if (!(await this.handleOf(address))) throw new Error('Register a profile before submitting a review')
 
     const attested = await this.#post<AttestedPayment>('/v1/payments/attest', {
       transactionId: input.transactionId,
       entityId,
-      reviewer: account,
+      reviewer: address,
     })
     const payment = paymentFromJson(attested.payment)
     const used = await this.#public.readContract({
@@ -199,7 +240,7 @@ export class OpidexClient {
     if (used) throw new Error('This transaction already has a review')
     if (!(await this.getEntity(entityId))) {
       try {
-        await this.openEntity(account, entityId)
+        await openProfile()
       } catch (error) {
         // Another reviewer may have opened the same profile first, which is just as good.
         if (!(await this.getEntity(entityId))) throw error
@@ -219,10 +260,10 @@ export class OpidexClient {
       throw new Error('The text stored on Arweave does not match the submitted review')
     }
 
-    await this.#send(account, () =>
+    await this.#send(address, () =>
       this.#public.simulateContract({
         ...this.#contract,
-        account,
+        account: address,
         functionName: 'submitReview',
         args: [payment, attested.signature, arweaveIdToHex(arweaveTxId), contentHash],
       }),
@@ -230,9 +271,162 @@ export class OpidexClient {
     return { arweaveTxId }
   }
 
-  async #send(account: Address, simulate: () => Promise<{ request: unknown }>): Promise<void> {
+  /**
+   * Finds the profile ID for an email account. Only the attestor can compute it, because it holds the hash key.
+   * The email is sent to the attestor and nowhere else.
+   */
+  async lookUpEmail(email: string): Promise<{ emailId: Hex; profile: EmailProfile | null }> {
+    const { emailId } = await this.#post<{ emailId: Hex }>('/v1/emails/lookup', { email })
+    return { emailId, profile: await this.getEmailProfile(emailId) }
+  }
+
+  /** Returns null when no profile has been opened. */
+  async getEmailProfile(emailId: Hex): Promise<EmailProfile | null> {
+    const profile = await this.#public.readContract({
+      ...this.#contract,
+      functionName: 'getEmailProfile',
+      args: [emailId],
+    })
+    return profile.openedAt === 0n ? null : this.#toEmailProfile(profile)
+  }
+
+  async listEmailProfiles(): Promise<EmailProfile[]> {
+    const profiles: EmailProfile[] = []
+    for (;;) {
+      const page = await this.#public.readContract({
+        ...this.#contract,
+        functionName: 'listEmailProfiles',
+        args: [BigInt(profiles.length), BigInt(PAGE_SIZE)],
+      })
+      profiles.push(...(await Promise.all(page.map((profile) => this.#toEmailProfile(profile)))))
+      if (page.length < PAGE_SIZE) return profiles
+    }
+  }
+
+  /** Opens an unclaimed profile through the relay, so nothing public shows who created it. */
+  async createEmailProfile(email: string): Promise<EmailProfile> {
+    const { emailId } = await this.#post<{ emailId: Hex }>('/v1/emails/open', { email })
+    const profile = await this.#readBack(emailId)
+    if (!profile) throw new Error('The relay did not create the profile')
+    return profile
+  }
+
+  /**
+   * Links an email account to the registered profile of an address. One profile can hold several. The link is
+   * hidden: the relay sends it, and neither the chain nor the attestor sees the address. It replaces any earlier
+   * claim on the email account.
+   */
+  async claimEmail(address: Address, email: string, evidence: string): Promise<EmailProfile> {
+    if (!(await this.handleOf(address))) throw new Error('Register a profile before claiming an email account')
+    const { emailId, profile } = await this.lookUpEmail(email)
+    const claimNumber = (profile?.claimCount ?? 0n) + 1n
+    const { commitment } = await this.#linkKeys(address, emailId, claimNumber)
+    await this.#post('/v1/emails/claim', { email, evidence, commitment, claimNumber: claimNumber.toString() })
+    const claimed = await this.#readBack(emailId)
+    if (claimed?.claim?.commitment !== commitment) throw new Error('The relay did not record this claim')
+    return claimed
+  }
+
+  /** Finds the emails that an address has claimed by recomputing each hidden link, so nothing has to be stored on the device. */
+  async listClaimedEmails(address: Address): Promise<EmailProfile[]> {
+    const claimed: EmailProfile[] = []
+    for (const profile of await this.listEmailProfiles()) {
+      if (!profile.claim) continue
+      const { commitment } = await this.#linkKeys(address, profile.id, profile.claimCount)
+      if (commitment === profile.claim.commitment) claimed.push(profile)
+    }
+    return claimed
+  }
+
+  /** Lists the email profiles that an address has chosen to show under its handle. */
+  async listPublicEmails(owner: Address): Promise<EmailProfile[]> {
+    return (await this.listEmailProfiles()).filter(({ claim }) => claim?.publicOwner?.address === owner)
+  }
+
+  /** Ends the claim held by an address. The email profile and its reviews stay, and it can be claimed again. */
+  async releaseEmail(address: Address, emailId: Hex): Promise<void> {
+    const { claimCount } = await this.#requireEmailProfile(emailId)
+    const { ownerHash, releaseKey } = await this.#linkKeys(address, emailId, claimCount)
+    await this.#post('/v1/emails/release', { emailId, ownerHash, releaseKey })
+    const released = await this.#readBack(emailId)
+    if (released?.claimCount === claimCount && released.claim) throw new Error('The relay did not release this email')
+  }
+
+  /** Shows publicly that the address owns this email profile. The record of it is permanent. */
+  async publishEmailLink(address: Address, emailId: Hex): Promise<void> {
+    const { claimCount } = await this.#requireEmailProfile(emailId)
+    const { salt, releaseLock } = await this.#linkKeys(address, emailId, claimCount)
+    await this.#send(address, () =>
+      this.#public.simulateContract({
+        ...this.#contract,
+        account: address,
+        functionName: 'publishEmailLink',
+        args: [emailId, salt, releaseLock],
+      }),
+    )
+  }
+
+  async #requireEmailProfile(emailId: Hex): Promise<EmailProfile> {
+    const profile = await this.getEmailProfile(emailId)
+    if (!profile) throw new Error('This email has no profile')
+    return profile
+  }
+
+  /** Checks what the relay did. A failed read must not look like a failed change, or people would repeat it. */
+  #readBack(emailId: Hex): Promise<EmailProfile | null> {
+    return this.getEmailProfile(emailId).catch((cause: unknown) => {
+      throw new Error('Your change was sent, but could not be confirmed. Reload the page to check it.', { cause })
+    })
+  }
+
+  async #linkKeys(address: Address, emailId: Hex, claimNumber: bigint): Promise<EmailLinkKeys> {
+    return emailLinkKeys(await this.#linkSecret(address), address, emailId, claimNumber)
+  }
+
+  /** Derived from a wallet signature, so the same wallet recovers its hidden links on any device. */
+  #linkSecret(address: Address): Promise<Hex> {
+    const known = this.#linkSecrets.get(address)
+    if (known) return known
+    const { chainId, contract } = this.deployment
+    const secret = createWalletClient({ account: address, transport: http(this.deployment.rpcUrl) })
+      .signMessage({ message: emailLinkSecretMessage(chainId, contract) })
+      .then((signature) => keccak256(signature))
+    this.#linkSecrets.set(address, secret)
+    // A rejected signature request must not block the next attempt.
+    secret.catch(() => this.#linkSecrets.delete(address))
+    return secret
+  }
+
+  async #toEmailProfile(profile: {
+    id: Hex
+    reviewCount: bigint
+    claimCount: bigint
+    commitment: Hex
+    linkExpiresAt: bigint
+    proofType: number
+    publicOwner: Address
+  }): Promise<EmailProfile> {
+    const { id, claimCount, commitment, publicOwner } = profile
+    const handle = publicOwner === zeroAddress ? null : await this.handleOf(publicOwner)
+    return {
+      id,
+      reviewCount: Number(profile.reviewCount),
+      claimCount,
+      claim:
+        commitment === zeroHash
+          ? null
+          : {
+              commitment,
+              expiresAt: Number(profile.linkExpiresAt),
+              proofType: profile.proofType as EmailProofType,
+              publicOwner: handle ? { address: publicOwner, handle } : null,
+            },
+    }
+  }
+
+  async #send(address: Address, simulate: () => Promise<{ request: unknown }>): Promise<void> {
     const { request } = await simulate()
-    const wallet = createWalletClient({ account, transport: http(this.deployment.rpcUrl) })
+    const wallet = createWalletClient({ account: address, transport: http(this.deployment.rpcUrl) })
     const hash = await wallet.writeContract({ ...(request as WriteContractParameters), chain: null })
     const receipt = await this.#public.waitForTransactionReceipt({ hash })
     if (receipt.status === 'success') return

@@ -3,10 +3,10 @@ import { expect, test } from '@playwright/test'
 test('register, then submit a review with a mocked transaction ID', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: /Northwind Movers/ }).click()
-  await expect(page.getByText('Register an account above')).toBeVisible()
+  await expect(page.getByText('Register a profile above')).toBeVisible()
 
   await page.getByLabel('Choose a handle').fill('casey')
-  await page.getByRole('button', { name: 'Register account' }).click()
+  await page.getByRole('button', { name: 'Register profile' }).click()
   await expect(page.getByText('Signed in as @casey')).toBeVisible()
 
   const submit = async (transactionId: string) => {
@@ -35,7 +35,7 @@ test('a published review is not reported as failed, and the wallet is locked mea
   await page.goto('/')
   await page.getByLabel('Localnet wallet').selectOption('1')
   await page.getByLabel('Choose a handle').fill('jordan')
-  await page.getByRole('button', { name: 'Register account' }).click()
+  await page.getByRole('button', { name: 'Register profile' }).click()
   await expect(page.getByText('Signed in as @jordan')).toBeVisible()
   await page.getByRole('button', { name: /Brightline Contracting/ }).click()
 
@@ -43,7 +43,7 @@ test('a published review is not reported as failed, and the wallet is locked mea
   let release = () => {}
   const held = new Promise<void>((resolve) => { release = resolve })
   await page.route('**/api/v1/reviews', async (route) => { await held; await route.continue() })
-  // Listing local accounts happens only when the page refreshes, so this breaks nothing else.
+  // Listing local addresses happens only when the page refreshes, so this breaks nothing else.
   await page.route('http://127.0.0.1:18545/', async (route) => {
     if (route.request().postData()?.includes('eth_accounts')) await route.abort()
     else await route.continue()

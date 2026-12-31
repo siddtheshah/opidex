@@ -1,11 +1,11 @@
 import type { OpidexClient } from '@opidex/protocol'
 import { useState, type FormEvent } from 'react'
-import type { Account } from './App.tsx'
+import type { Wallet } from './App.tsx'
 import { describeError } from './format.ts'
 
 interface Props {
   client: OpidexClient
-  accounts: Account[]
+  wallets: Wallet[]
   selected: number
   onSelect(index: number): void
   onChanged(): Promise<void>
@@ -14,17 +14,17 @@ interface Props {
   setBusy(busy: boolean): void
 }
 
-export function AccountPanel({ client, accounts, selected, onSelect, onChanged, busy, setBusy }: Props) {
+export function ProfilePanel({ client, wallets, selected, onSelect, onChanged, busy, setBusy }: Props) {
   const [handle, setHandle] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const account = accounts[selected]!
+  const wallet = wallets[selected]!
 
   async function register(event: FormEvent) {
     event.preventDefault()
     setBusy(true)
     setError(null)
     try {
-      await client.registerAccount(account.address, handle)
+      await client.registerProfile(wallet.address, handle)
       await onChanged()
     } catch (cause) {
       setError(describeError(cause))
@@ -34,20 +34,20 @@ export function AccountPanel({ client, accounts, selected, onSelect, onChanged, 
   }
 
   return (
-    <section className="card" aria-label="Your account">
+    <section className="card" aria-label="Your profile">
       <label>
         Localnet wallet
         <select value={selected} onChange={(event) => onSelect(Number(event.target.value))} disabled={busy}>
-          {accounts.map(({ address, handle: name }, index) => (
+          {wallets.map(({ address, handle: name }, index) => (
             <option key={address} value={index}>
-              {name ? `@${name}` : 'Not registered'} · {address.slice(0, 6)}…{address.slice(-4)}
+              {name ? `@${name}` : 'No profile'} · {address.slice(0, 6)}…{address.slice(-4)}
             </option>
           ))}
         </select>
       </label>
-      {account.handle ? (
+      {wallet.handle ? (
         <p>
-          Signed in as <strong>@{account.handle}</strong>
+          Signed in as <strong>@{wallet.handle}</strong>
         </p>
       ) : (
         <form className="row" onSubmit={register}>
@@ -64,7 +64,7 @@ export function AccountPanel({ client, accounts, selected, onSelect, onChanged, 
             />
           </label>
           <button className="primary" disabled={busy}>
-            Register account
+            Register profile
           </button>
         </form>
       )}
