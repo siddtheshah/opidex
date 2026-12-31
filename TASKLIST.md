@@ -103,7 +103,7 @@ Businesses can publish totals, but a person's spending must never become traceab
 - [x] [Completed: Claude-Profiles] Let anyone create an unclaimed profile for an email account, and let whoever controls the account claim it. One registered profile can claim several. Use mocked mailboxes on localnet, and record how this fits ADRs 0004 to 0007.
 - [x] [Completed: Claude-Profiles] Let a complaint name its payee by email, and create the unclaimed profile if there is none. Whoever claims the profile takes over its reviews.
 - [x] [Completed: Claude-Profiles] Run `competitive-review` on email profiles and one-sided reviews, and fix all nine findings.
-- [ ] Replace the mocked mailbox with a real proof of control: a signed message that names the claim and comes from the untagged email.
+- [ ] [Claimed: Claude-Profiles | Deadline: 2027-01-01T01:21:24Z] Replace the mocked mailbox with a real proof of control: a signed message that names the claim and comes from the untagged email.
 - [ ] Let a profile claim addresses as well as email accounts, following [ADR 0008](contracts/opidex/adrs/0008-email-profiles.md).
 - [ ] Limit how fast anyone can look up emails and create email profiles, without recording who asked.
 - [ ] Prove a payee's email from real payment evidence. Mocked payments can already name one.
