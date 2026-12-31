@@ -52,7 +52,7 @@ An email account connects an Opidex profile to its payments, without a trusted s
 
 - [ ] Using the real receipt from the section above, check whether a resent copy can be told apart, and whether the signature covers the payment ID and a tagged recipient email.
 - [ ] Decide how a merchant's ticket and a receipt for the same payment count once, without letting a merchant use up its customer's ticket.
-- [ ] Prototype the email link proof in a browser. Measure proving time, and test whether providers sign messages that users send to themselves.
+- [x] [Completed: Claude-Profiles] Prototype the email link proof in a browser and measure proving time. A claim takes about 15 seconds in desktop Chromium with four threads.
 - [ ] Build the registry of email signing keys, with several signers and a public delay. *Needs: Signing keys.*
 - [ ] Add email links to the contract, with expiry, renewal and unlinking from either side. Settle profile recovery and the contract upgrade approach first.
 - [ ] Let customers claim tickets from receipts, following the tag in the email. Test missing, wrong and removed tags.
@@ -103,7 +103,9 @@ Businesses can publish totals, but a person's spending must never become traceab
 - [x] [Completed: Claude-Profiles] Let anyone create an unclaimed profile for an email account, and let whoever controls the account claim it. One registered profile can claim several. Use mocked mailboxes on localnet, and record how this fits ADRs 0004 to 0007.
 - [x] [Completed: Claude-Profiles] Let a complaint name its payee by email, and create the unclaimed profile if there is none. Whoever claims the profile takes over its reviews.
 - [x] [Completed: Claude-Profiles] Run `competitive-review` on email profiles and one-sided reviews, and fix all nine findings.
-- [ ] [Claimed: Claude-Profiles | Deadline: 2027-01-01T01:21:24Z] Replace the mocked mailbox with a real proof of control: a signed message that names the claim and comes from the untagged email.
+- [x] [Completed: Claude-Profiles] Replace the mocked mailbox with a real proof of control: a signed message that names the claim and comes from the untagged email. The contract checks a zero-knowledge proof of it, on localnet. See [ADR 0009](contracts/opidex/adrs/0009-email-proofs.md).
+- [ ] Try email proofs with real mail providers: load their DKIM keys, check the header length and the order of fields, and test messages that users send to themselves.
+- [ ] Get an independent audit of the email proof circuit, and drop the patch to noir-bignum once a release supports Noir 1.x.
 - [ ] Let a profile claim addresses as well as email accounts, following [ADR 0008](contracts/opidex/adrs/0008-email-profiles.md).
 - [ ] Limit how fast anyone can look up emails and create email profiles, without recording who asked.
 - [ ] Prove a payee's email from real payment evidence. Mocked payments can already name one.

@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed, 2026-12-30. Built for localnet with mocked mailboxes, so the design can be tried before it is accepted. It turns part of [ADR 0004](0004-linked-transaction-accounts.md), [ADR 0005](0005-symmetric-review-tickets.md) and [ADR 0006](0006-privacy-and-anonymity.md) into working code, and settles the points below where they disagree. Not for public deployment: see [Blockers](#blockers).
+Proposed, 2026-12-30. Built for localnet, so the design can be tried before it is accepted. [ADR 0009](0009-email-proofs.md) replaces the mocked mailboxes of the first version with real proofs, and supersedes the parts marked below. It turns part of [ADR 0004](0004-linked-transaction-accounts.md), [ADR 0005](0005-symmetric-review-tickets.md) and [ADR 0006](0006-privacy-and-anonymity.md) into working code, and settles the points below where they disagree. Not for public deployment: see [Blockers](#blockers).
 
 ## Context
 
@@ -57,7 +57,7 @@ Anyone can ask for a profile for any valid email. The attestor signs the ID, so 
 ### Claiming
 
 1. The app makes a **commitment**: a hash of the email ID, the claimant's address, a salt and a release key.
-2. The user proves control of the mailbox. The attestor signs the ID, the commitment and the claim number. It never sees the address.
+2. The user proves control of the mailbox with a signed email that names the commitment and the claim number, as [ADR 0009](0009-email-proofs.md) describes. The attestor never sees the address or the email. (In the first version the attestor checked the mailbox and signed the claim.)
 3. The contract stores the commitment. It shows that the email is claimed, but not by whom.
 
 - **Several email accounts**: a registered profile repeats this for each one. Outsiders cannot tell that two claims share an owner.
@@ -76,7 +76,7 @@ The attestor's relay sends creations, claims and releases, so no user's address 
 
 ### Proof of control
 
-Claims record how control was proven, like payments do. Localnet uses mocked mailboxes with an access code, and the app labels those claims as mocked. A real proof is the signed message in ADR 0004. It must name the commitment, so nobody can reuse it, and come from the untagged email.
+Superseded by [ADR 0009](0009-email-proofs.md). The first version used mocked mailboxes with an access code. There is now one kind of proof, a signed email checked by the contract, so claims no longer record a kind.
 
 ### Addresses, later
 
@@ -92,7 +92,7 @@ The profile ID of an address can be the chain and the address itself, which are 
 
 ## Threats and limits
 
-- **Attestor**: one service holds the hash key, sees every email it is asked about, and could sign a false claim. It cannot remove a profile or its reviews. ADR 0005 replaces it with several operators that never see the email.
+- **Attestor**: one service holds the hash key, sees every email it is asked about, and could connect a false email to a profile. [ADR 0009](0009-email-proofs.md) explains what the proof does and does not prevent. It cannot remove a profile or its reviews. ADR 0005 replaces it with several operators that never see the email.
 - **Hash key**: if it leaks, anyone can test guessed emails. If it is lost, no email profile can be found again.
 - **Mailbox takeover**: whoever breaks into a mailbox can take its claim. The real owner can take it back the same way.
 - **Unwanted profiles**: a person cannot prevent or delete a profile for their email account. Without reviews, it shows only that someone looked them up.
@@ -108,7 +108,7 @@ The profile ID of an address can be the chain and the address itself, which are 
 
 ## Blockers
 
-1. **Real proof of control**: signed messages, with the open questions in ADR 0004.
+1. **Real mail providers**: the blockers in [ADR 0009](0009-email-proofs.md).
 2. **Shared hash key**: blocker 4 in ADR 0005.
 3. **Legal review**: blocker 5 in ADR 0005 also covers profiles that strangers create, and one-sided reviews of people known only by email.
 4. **Using a hidden link**: a ticket must work without showing its owner, as in ADR 0006. A commitment only lets the owner reveal it.

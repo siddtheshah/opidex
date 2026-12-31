@@ -19,10 +19,14 @@ import {
   type ProofType,
 } from './attestation.ts'
 import {
+  CLAIM_SUBJECT,
   emailLinkKeys,
   emailLinkSecretMessage,
+  type EmailBinding,
+  type EmailClaim,
+  type EmailClaimJson,
   type EmailLinkKeys,
-  type EmailProofType,
+  type SigningKey,
 } from './email.ts'
 import { AttestorError, type AttestorErrorCode } from './errors.ts'
 import { opidexAbi } from './generated/abi.ts'
@@ -41,6 +45,8 @@ export interface Deployment {
   contract: Address
   rpcUrl: string
   arweaveUrl: string
+  /** The mail providers whose signatures count. The contract stores only a hash of this list. */
+  signingKeys: readonly SigningKey[]
 }
 
 export interface EntitySummary {
@@ -76,10 +82,19 @@ export interface EmailProfile {
 export interface EmailProfileClaim {
   commitment: Hex
   expiresAt: number
-  proofType: EmailProofType
   /** The profile behind the claim, if its owner chose to be public. */
   publicOwner: { address: Address; handle: string } | null
 }
+
+/** A claim that waits for its message. The claimant sends one with exactly this subject from the email account. */
+export interface EmailClaimDraft extends Omit<EmailBinding, 'emailId'> {
+  subject: string
+  claimCode: Hex
+  claim: EmailClaim
+}
+
+/** Turns the sent message into a zero-knowledge proof, without the message leaving the device. */
+export type ProveEmail = (message: string, draft: EmailClaimDraft) => Promise<Hex>
 
 export interface SubmitReviewInput extends ReviewInput {
   entityId: Hex
@@ -313,19 +328,44 @@ export class OpidexClient {
     return profile
   }
 
-  /**
-   * Links an email account to the registered profile of an address. One profile can hold several. The link is
-   * hidden: the relay sends it, and neither the chain nor the attestor sees the address. It replaces any earlier
-   * claim on the email account.
-   */
-  async claimEmail(address: Address, email: string, evidence: string): Promise<EmailProfile> {
+  /** Starts a claim: works out which message the claimant has to send. It counts for about 256 blocks. */
+  async prepareEmailClaim(address: Address, email: string): Promise<EmailClaimDraft> {
     if (!(await this.handleOf(address))) throw new Error('Register a profile before claiming an email account')
-    const { emailId, profile } = await this.lookUpEmail(email)
+    const { emailId, ...binding } = await this.#post<EmailBinding>('/v1/emails/bind', { email })
+    const [profile, latestBlock] = await Promise.all([this.getEmailProfile(emailId), this.#public.getBlockNumber()])
     const claimNumber = (profile?.claimCount ?? 0n) + 1n
+    // A call that runs on the latest block can read only the hashes of the ones before it.
+    const anchorBlock = latestBlock - 1n
     const { commitment } = await this.#linkKeys(address, emailId, claimNumber)
-    await this.#post('/v1/emails/claim', { email, evidence, commitment, claimNumber: claimNumber.toString() })
-    const claimed = await this.#readBack(emailId)
-    if (claimed?.claim?.commitment !== commitment) throw new Error('The relay did not record this claim')
+    const claimCode = await this.#public.readContract({
+      ...this.#contract,
+      functionName: 'claimCode',
+      args: [emailId, commitment, claimNumber, anchorBlock],
+    })
+    return {
+      ...binding,
+      subject: CLAIM_SUBJECT + claimCode.slice(4),
+      claimCode,
+      claim: { emailId, commitment, claimNumber, anchorBlock, blindedEmail: binding.blindedEmail },
+    }
+  }
+
+  /**
+   * Links an email account to the registered profile that prepared the claim. One profile can hold several. The link
+   * is hidden: the relay sends it, and neither the chain nor the attestor sees the address or the message. It replaces
+   * any earlier claim on the email account.
+   */
+  async claimEmail(draft: EmailClaimDraft, message: string, prove: ProveEmail): Promise<EmailProfile> {
+    const { claim, signature } = draft
+    const proof = await prove(message, draft)
+    const json: EmailClaimJson = {
+      ...claim,
+      claimNumber: claim.claimNumber.toString(),
+      anchorBlock: claim.anchorBlock.toString(),
+    }
+    await this.#post('/v1/emails/claim', { claim: json, signature, proof })
+    const claimed = await this.#readBack(claim.emailId)
+    if (claimed?.claim?.commitment !== claim.commitment) throw new Error('The relay did not record this claim')
     return claimed
   }
 
@@ -405,7 +445,6 @@ export class OpidexClient {
     claimCount: bigint
     commitment: Hex
     linkExpiresAt: bigint
-    proofType: number
     publicOwner: Address
   }): Promise<EmailProfile> {
     const { id, claimCount, commitment, publicOwner } = profile
@@ -420,7 +459,6 @@ export class OpidexClient {
           : {
               commitment,
               expiresAt: Number(profile.linkExpiresAt),
-              proofType: profile.proofType as EmailProofType,
               publicOwner: handle ? { address: publicOwner, handle } : null,
             },
     }

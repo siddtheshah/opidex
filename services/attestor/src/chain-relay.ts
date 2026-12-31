@@ -1,4 +1,4 @@
-import { AttestorError, opidexAbi, type AttestorErrorCode } from '@opidex/protocol'
+import { AttestorError, opidexAbi, type AttestorErrorCode, type EmailClaim } from '@opidex/protocol'
 import {
   BaseError,
   ContractFunctionRevertedError,
@@ -11,10 +11,13 @@ import {
   type Hex,
   type WriteContractParameters,
 } from 'viem'
-import type { EmailProfileRelay, SignedEmailClaim } from './types.ts'
+import type { EmailProfileRelay } from './types.ts'
 
 const REFUSALS: Record<string, [AttestorErrorCode, string]> = {
   WrongClaimNumber: ['CLAIM_CONFLICT', 'This email account was claimed in the meantime. Try again'],
+  ClaimCodeExpired: ['CLAIM_EXPIRED', 'This claim took too long. Start again, and send a new message'],
+  InvalidEmailProof: ['EMAIL_NOT_VERIFIED', 'This does not prove that you control the email account'],
+  InvalidAttestation: ['INVALID_ATTESTATION', 'This email was not prepared by the attestor of this contract'],
   EmailNotClaimed: ['EMAIL_NOT_CLAIMED', 'This email account is not claimed'],
   WrongEmailOwner: ['WRONG_EMAIL_OWNER', 'Your profile does not hold this email account'],
 }
@@ -52,14 +55,14 @@ export class ChainRelay implements EmailProfileRelay {
     }
   }
 
-  claim(claim: SignedEmailClaim, signature: Hex): Promise<void> {
+  claim(claim: EmailClaim, signature: Hex, proof: Hex): Promise<void> {
     return this.#send(() =>
       this.#public.simulateContract({
         address: this.#contract,
         abi: opidexAbi,
         account: this.#sender,
         functionName: 'claimEmail',
-        args: [claim, signature],
+        args: [claim, signature, proof],
       }),
       async () => (await this.#read(claim.emailId)).commitment === claim.commitment,
     )
@@ -133,6 +136,6 @@ function refuse(error: unknown): never {
   const name = revert instanceof ContractFunctionRevertedError ? revert.data?.errorName : undefined
   const refusal = name ? REFUSALS[name] : undefined
   if (refusal) throw new AttestorError(...refusal)
-  // This reaches the log. viem's messages can hold the calldata, with the signature and release key, so keep only names.
+  // This reaches the log. viem's messages can hold the calldata, with the release key, so keep only names.
   throw error instanceof BaseError ? new Error(`Relay failed: ${error.name}, ${name ?? error.walk().name}`) : error
 }

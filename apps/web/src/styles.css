@@ -48,5 +48,5 @@ textarea { resize: vertical; }
 .error { color: var(--accent); }
 .success { color: var(--success); }
 .notice { padding-top: 4rem; }
-.claim { margin-top: 1rem; }
+code { overflow-wrap: anywhere; }
 .actions { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }

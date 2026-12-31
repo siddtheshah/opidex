@@ -4,23 +4,22 @@ pragma solidity 0.8.36;
 import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 import {EIP712} from "@openzeppelin/contracts/utils/cryptography/EIP712.sol";
 
+/// @notice Checks a proof about a signed email. Generated from the circuit in packages/email-proof.
+interface IEmailVerifier {
+    function verify(bytes calldata proof, bytes32[] calldata publicInputs) external view returns (bool);
+}
+
 /// @title Opidex
 /// @notice Records negative reviews backed by an attested payment. One payment allows one review.
 /// @dev There is no owner, pause, upgrade, edit or delete path. The attestor is fixed at deployment.
-///      The attestor vouches for payments and merchant names; it cannot write or remove reviews.
+///      The attestor vouches for payments and merchant names, and says which blinded email belongs to which email
+///      profile. It cannot write or remove reviews. The email verifier and its signing keys are fixed at deployment too.
 contract Opidex is EIP712 {
     enum ProofType {
         None,
         MockTransaction,
         StripeReceipt,
         OnChainPayment
-    }
-
-    /// @notice How the attestor checked that a claimant controls an email account.
-    enum EmailProofType {
-        None,
-        MockMailbox,
-        SignedMessage
     }
 
     /// @notice The normalized record that every payment source produces.
@@ -60,25 +59,25 @@ contract Opidex is EIP712 {
         bytes32 contentHash;
     }
 
-    /// @notice Proof of controlling an email account, issued by the attestor for one claim.
+    /// @notice What a claimant proves with a signed email.
+    /// @dev `blindedEmail` hides the email behind a random value. `anchorBlock` is a recent block, see `claimCode`.
     struct EmailClaim {
         bytes32 emailId;
         bytes32 commitment;
         uint64 claimNumber;
-        EmailProofType proofType;
-        uint64 expiresAt;
+        uint64 anchorBlock;
+        bytes32 blindedEmail;
     }
 
     struct EmailLink {
         bytes32 commitment;
         uint64 claimNumber;
         uint64 expiresAt;
-        EmailProofType proofType;
         address publicOwner;
     }
 
     /// @notice An email profile as returned by the view functions.
-    /// @dev `commitment`, `linkExpiresAt`, `proofType` and `publicOwner` are zero while the profile is unclaimed.
+    /// @dev `commitment`, `linkExpiresAt` and `publicOwner` are zero while the profile is unclaimed.
     struct EmailProfile {
         bytes32 id;
         uint64 openedAt;
@@ -86,7 +85,6 @@ contract Opidex is EIP712 {
         uint64 claimCount;
         bytes32 commitment;
         uint64 linkExpiresAt;
-        EmailProofType proofType;
         address publicOwner;
     }
 
@@ -95,14 +93,15 @@ contract Opidex is EIP712 {
     );
     bytes32 private constant ENTITY_TYPEHASH = keccak256("EntityProfile(bytes32 entityId,string name)");
     bytes32 private constant EMAIL_PROFILE_TYPEHASH = keccak256("EmailProfile(bytes32 emailId)");
-    bytes32 private constant EMAIL_CLAIM_TYPEHASH = keccak256(
-        "EmailClaim(bytes32 emailId,bytes32 commitment,uint64 claimNumber,uint8 proofType,uint64 expiresAt)"
-    );
+    bytes32 private constant EMAIL_BINDING_TYPEHASH = keccak256("EmailBinding(bytes32 emailId,bytes32 blindedEmail)");
 
     /// @notice How long a claimed email stays linked before its owner must prove control again.
     uint64 public constant EMAIL_LINK_LIFETIME = 365 days;
 
     address public immutable attestor;
+    IEmailVerifier public immutable emailVerifier;
+    /// @notice Root of a tree with the signing key of each mail domain. The proof shows that one of them was used, not which.
+    bytes32 public immutable emailKeyRoot;
 
     mapping(address owner => string handle) public handleOf;
     mapping(bytes32 handleHash => address owner) private _ownerByHandle;
@@ -131,6 +130,7 @@ contract Opidex is EIP712 {
     event EmailLinkPublished(bytes32 indexed emailId, address indexed owner);
 
     error InvalidAttestor();
+    error InvalidEmailVerifier();
     error InvalidHandle();
     error HandleTaken();
     error AlreadyRegistered();
@@ -148,12 +148,17 @@ contract Opidex is EIP712 {
     error EmailProfileExists();
     error InvalidEmailClaim();
     error WrongClaimNumber();
+    error ClaimCodeExpired();
+    error InvalidEmailProof();
     error EmailNotClaimed();
     error WrongEmailOwner();
 
-    constructor(address attestor_) EIP712("Opidex", "1") {
+    constructor(address attestor_, IEmailVerifier emailVerifier_, bytes32 emailKeyRoot_) EIP712("Opidex", "1") {
         if (attestor_ == address(0)) revert InvalidAttestor();
+        if (address(emailVerifier_).code.length == 0 || emailKeyRoot_ == bytes32(0)) revert InvalidEmailVerifier();
         attestor = attestor_;
+        emailVerifier = emailVerifier_;
+        emailKeyRoot = emailKeyRoot_;
     }
 
     /// @notice Registers a profile for the calling address under a unique, permanent handle of 3-32 characters from a-z, 0-9 and _.
@@ -232,17 +237,31 @@ contract Opidex is EIP712 {
         _openEmailProfile(emailId);
     }
 
+    /// @notice The code that a claimant's email must have in its subject, as 62 hex digits after "Opidex claim ".
+    /// @dev The block hash cannot be known in advance, so an email is useful only for about 256 blocks. That stops someone
+    ///      with brief access to a mailbox from collecting emails for later. The code fits one proof field (248 bits).
+    function claimCode(bytes32 emailId, bytes32 commitment, uint64 claimNumber, uint64 anchorBlock)
+        public
+        view
+        returns (bytes32)
+    {
+        bytes32 anchor = blockhash(anchorBlock);
+        if (anchor == bytes32(0)) revert ClaimCodeExpired();
+        return keccak256(abi.encode(block.chainid, address(this), emailId, commitment, claimNumber, anchor)) >> 8;
+    }
+
     /// @notice Links an email profile to a hidden owner address, opening the profile if needed.
     /// @dev The commitment is keccak256(emailId, ownerHash, releaseLock), where ownerHash is keccak256(owner, salt) and
     ///      releaseLock is keccak256(releaseKey). Anyone may send this. A new proof
     ///      of control replaces the current link, so whoever controls the email account can always end an old claim.
-    function claimEmail(EmailClaim calldata claim, bytes calldata signature) external {
-        if (block.timestamp > claim.expiresAt) revert AttestationExpired();
-        if (claim.commitment == bytes32(0) || claim.proofType == EmailProofType.None) revert InvalidEmailClaim();
-        EmailLink storage link = _emailLinks[claim.emailId];
-        if (claim.claimNumber != link.claimNumber + 1) revert WrongClaimNumber();
-        // Every field is a static type, so encoding the struct matches the EIP-712 field encoding.
-        _requireAttested(keccak256(abi.encode(EMAIL_CLAIM_TYPEHASH, claim)), signature);
+    /// @param signature The attestor's statement that `blindedEmail` and `emailId` belong to the same email account.
+    /// @param proof Shows that a known mail provider signed an email from that account with this claim's code.
+    function claimEmail(EmailClaim calldata claim, bytes calldata signature, bytes calldata proof) external {
+        if (claim.commitment == bytes32(0)) revert InvalidEmailClaim();
+        if (claim.claimNumber != _emailLinks[claim.emailId].claimNumber + 1) revert WrongClaimNumber();
+        bytes32 code = claimCode(claim.emailId, claim.commitment, claim.claimNumber, claim.anchorBlock);
+        _requireAttested(keccak256(abi.encode(EMAIL_BINDING_TYPEHASH, claim.emailId, claim.blindedEmail)), signature);
+        _requireEmailProof(claim.blindedEmail, code, proof);
 
         if (_profiles[claim.emailId].openedAt == 0) _openEmailProfile(claim.emailId);
         uint64 expiresAt = uint64(block.timestamp) + EMAIL_LINK_LIFETIME;
@@ -250,7 +269,6 @@ contract Opidex is EIP712 {
             commitment: claim.commitment,
             claimNumber: claim.claimNumber,
             expiresAt: expiresAt,
-            proofType: claim.proofType,
             publicOwner: address(0)
         });
         emit EmailClaimed(claim.emailId, claim.commitment, claim.claimNumber, expiresAt);
@@ -263,8 +281,8 @@ contract Opidex is EIP712 {
         EmailLink storage link = _activeLink(emailId);
         if (_commitment(emailId, ownerHash, keccak256(abi.encode(releaseKey))) != link.commitment) revert WrongEmailOwner();
         uint64 claimNumber = link.claimNumber;
-        // The number is kept, so an attestation from before the release cannot be used again.
-        _emailLinks[emailId] = EmailLink(bytes32(0), claimNumber, 0, EmailProofType.None, address(0));
+        // The number is kept, so an email from before the release cannot be used again.
+        _emailLinks[emailId] = EmailLink(bytes32(0), claimNumber, 0, address(0));
         emit EmailReleased(emailId, claimNumber);
     }
 
@@ -291,7 +309,6 @@ contract Opidex is EIP712 {
         if (_isActive(link)) {
             profile.commitment = link.commitment;
             profile.linkExpiresAt = link.expiresAt;
-            profile.proofType = link.proofType;
             profile.publicOwner = link.publicOwner;
         }
     }
@@ -335,6 +352,20 @@ contract Opidex is EIP712 {
         _profiles[emailId].openedAt = uint64(block.timestamp);
         _emailIds.push(emailId);
         emit EmailProfileOpened(emailId);
+    }
+
+    function _requireEmailProof(bytes32 blindedEmail, bytes32 code, bytes calldata proof) private view {
+        // The order is that of the circuit's public inputs.
+        bytes32[] memory inputs = new bytes32[](3);
+        inputs[0] = emailKeyRoot;
+        inputs[1] = blindedEmail;
+        inputs[2] = code;
+        // The verifier reverts on most invalid proofs, with errors that mean nothing to a caller.
+        try emailVerifier.verify(proof, inputs) returns (bool valid) {
+            if (!valid) revert InvalidEmailProof();
+        } catch {
+            revert InvalidEmailProof();
+        }
     }
 
     function _activeLink(bytes32 emailId) private view returns (EmailLink storage link) {

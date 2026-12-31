@@ -6,31 +6,38 @@ import {
   emailCommitment,
   emailOwnerHash,
   emailReleaseLock,
-  EmailProofType,
   encodeCurrency,
   entityIdFor,
   opidexAbi,
   paymentKeyFor,
   ProofType,
+  type EmailClaim,
   type Payment,
 } from '@opidex/protocol'
 import {
   BaseError,
   ContractFunctionRevertedError,
+  concat,
   createTestClient,
+  encodeDeployData,
   http,
+  keccak256,
   publicActions,
+  toFunctionSelector,
   walletActions,
   zeroAddress,
   zeroHash,
+  type Abi,
   type Address,
   type Hex,
 } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { startAnvil, type RunningNode } from '../../../scripts/localnet/processes.ts'
-import { compileOpidex, readCommittedAbiModule, renderAbiModule } from '../scripts/compile.ts'
+import { compileExactVerifier, compileOpidex, readCommittedAbiModule, renderAbiModule } from '../scripts/compile.ts'
 
 const compiled = compileOpidex()
+const compiledVerifier = compileExactVerifier()
+const KEY_ROOT: Hex = `0x0${'6'.repeat(63)}`
 const attestor = privateKeyToAccount(generatePrivateKey())
 const impostor = privateKeyToAccount(generatePrivateKey())
 const entityId = entityIdFor('mock', 'acct_1')
@@ -43,6 +50,7 @@ let chainId: number
 let reviewer: Address
 let other: Address
 let contract: Address
+let verifier: Address
 
 function connect(url: string) {
   return createTestClient({ mode: 'anvil', transport: http(url), pollingInterval: 20 })
@@ -58,9 +66,14 @@ before(async () => {
 })
 after(() => anvil.stop())
 
+async function deploy(compiledContract: { abi: Abi; bytecode: Hex }, args: unknown[] = []): Promise<Address> {
+  const hash = await chain.deployContract({ ...compiledContract, args, account: reviewer, chain: null })
+  return (await chain.waitForTransactionReceipt({ hash })).contractAddress!
+}
+
 beforeEach(async () => {
-  const hash = await chain.deployContract({ ...compiled, args: [attestor.address], account: reviewer, chain: null })
-  contract = (await chain.waitForTransactionReceipt({ hash })).contractAddress!
+  verifier ??= await deploy(compiledVerifier)
+  contract = await deploy(compiled, [attestor.address, verifier, KEY_ROOT])
 })
 
 async function register(account: Address, handle: string) {
@@ -232,21 +245,14 @@ const emailId: Hex = `0x${'e1'.repeat(32)}`
 const SALT: Hex = `0x${'5a'.repeat(32)}`
 const RELEASE_KEY: Hex = `0x${'7e'.repeat(32)}`
 const RELEASE_LOCK = emailReleaseLock(RELEASE_KEY)
+const BLINDED: Hex = `0x00${'b1'.repeat(31)}`
 const LINK_LIFETIME = 365 * 24 * 60 * 60
 
 type EmailWrite =
   | { functionName: 'openEmailProfile'; args: [Hex, Hex] }
-  | { functionName: 'claimEmail'; args: [EmailClaim, Hex] }
+  | { functionName: 'claimEmail'; args: [EmailClaim, Hex, Hex] }
   | { functionName: 'releaseEmail'; args: [Hex, Hex, Hex] }
   | { functionName: 'publishEmailLink'; args: [Hex, Hex, Hex] }
-
-interface EmailClaim {
-  emailId: Hex
-  commitment: Hex
-  claimNumber: bigint
-  proofType: number
-  expiresAt: bigint
-}
 
 async function write(call: EmailWrite, account = other) {
   const { request } = await chain.simulateContract({ address: contract, abi: opidexAbi, account, ...call } as never)
@@ -263,20 +269,27 @@ async function openEmail(id = emailId, signer = attestor) {
 const commitmentFor = (owner: Address, id = emailId) => emailCommitment(id, emailOwnerHash(owner, SALT), RELEASE_LOCK)
 
 async function emailClaim(overrides: Partial<EmailClaim> = {}): Promise<EmailClaim> {
-  const { timestamp } = await chain.getBlock()
-  return {
-    emailId, commitment: commitmentFor(reviewer), claimNumber: 1n, proofType: EmailProofType.MockMailbox,
-    expiresAt: timestamp + 900n, ...overrides,
-  }
+  const anchorBlock = (await chain.getBlockNumber({ cacheTime: 0 })) - 1n
+  return { emailId, commitment: commitmentFor(reviewer), claimNumber: 1n, anchorBlock, blindedEmail: BLINDED, ...overrides }
 }
 
-const signClaim = (message: EmailClaim, signer = attestor) =>
+const bind = ({ emailId: id, blindedEmail }: EmailClaim, signer = attestor) =>
   signer.signTypedData({
-    domain: attestationDomain(chainId, contract), types: attestationTypes, primaryType: 'EmailClaim', message,
+    domain: attestationDomain(chainId, contract), types: attestationTypes, primaryType: 'EmailBinding',
+    message: { emailId: id, blindedEmail },
   })
 
-const claimEmail = async (claim: EmailClaim, signature?: Hex) =>
-  write({ functionName: 'claimEmail', args: [claim, signature ?? (await signClaim(claim))] })
+const codeOf = ({ emailId: id, commitment, claimNumber, anchorBlock }: EmailClaim) =>
+  chain.readContract({
+    address: contract, abi: opidexAbi, functionName: 'claimCode', args: [id, commitment, claimNumber, anchorBlock],
+  })
+
+/** What ExactVerifier accepts for a claim. */
+const proofOf = async (claim: EmailClaim, root = KEY_ROOT) =>
+  keccak256(concat([root, claim.blindedEmail, await codeOf(claim)]))
+
+const claimEmail = async (claim: EmailClaim, { signature, proof }: { signature?: Hex; proof?: Hex } = {}) =>
+  write({ functionName: 'claimEmail', args: [claim, signature ?? (await bind(claim)), proof ?? (await proofOf(claim))] })
 
 const emailProfile = (id = emailId) =>
   chain.readContract({ address: contract, abi: opidexAbi, functionName: 'getEmailProfile', args: [id] })
@@ -297,43 +310,74 @@ test('claiming opens a missing profile, and never shows the owner', async () => 
   await claimEmail(claim)
   const profile = await emailProfile()
   assert.equal(profile.commitment, commitmentFor(reviewer))
-  assert.equal(profile.proofType, EmailProofType.MockMailbox)
   assert.equal(profile.publicOwner, zeroAddress)
   const logs = await chain.getLogs({ address: contract, fromBlock: 0n })
   assert.ok(logs.length > 0)
   assert.ok(!JSON.stringify(logs.map(({ data, topics }) => [data, topics])).includes(reviewer.slice(2).toLowerCase()))
 })
 
-test('only a current, unaltered claim attestation is accepted', async () => {
+test('a claim needs a proof about this claim, this email and the registered keys', async () => {
   const valid = await emailClaim()
-  await assert.rejects(claimEmail(valid, await signClaim(valid, impostor)), revertsWith('InvalidAttestation'))
-  await assert.rejects(claimEmail(await emailClaim({ expiresAt: 1n })), revertsWith('AttestationExpired'))
-  await assert.rejects(claimEmail(await emailClaim({ commitment: zeroHash })), revertsWith('InvalidEmailClaim'))
-  await assert.rejects(claimEmail(await emailClaim({ proofType: 0 })), revertsWith('InvalidEmailClaim'))
-  await assert.rejects(claimEmail(await emailClaim({ claimNumber: 2n })), revertsWith('WrongClaimNumber'))
-  await assert.rejects(claimEmail(await emailClaim({ emailId: zeroHash })), revertsWith('InvalidEmailProfile'))
-  const signature = await signClaim(valid)
-  const altered: Partial<EmailClaim>[] = [
-    { emailId: `0x${'e2'.repeat(32)}` },
-    { commitment: commitmentFor(other) },
-    { proofType: EmailProofType.SignedMessage },
-    { expiresAt: valid.expiresAt + 1n },
-  ]
-  for (const change of altered) {
-    await assert.rejects(claimEmail({ ...valid, ...change }, signature), revertsWith('InvalidAttestation'))
-  }
+  const [signature, proof] = [await bind(valid), await proofOf(valid)]
+  // An email for one claim cannot be used for another, so a thief who sees it gains nothing.
+  await assert.rejects(claimEmail({ ...valid, commitment: commitmentFor(other) }, { signature, proof }), revertsWith('InvalidEmailProof'))
+  await assert.rejects(
+    claimEmail({ ...valid, anchorBlock: valid.anchorBlock - 1n }, { signature, proof }), revertsWith('InvalidEmailProof'),
+  )
+  await assert.rejects(claimEmail(valid, { proof: await proofOf(valid, zeroHash) }), revertsWith('InvalidEmailProof'))
+  await assert.rejects(claimEmail(valid, { proof: '0x' }), revertsWith('InvalidEmailProof'))
+  await claimEmail(valid, { signature, proof })
 })
 
-test('a new proof of control replaces the claim, and an old attestation cannot bring it back', async () => {
+test('only the attestor says which email profile a blinded email belongs to', async () => {
+  const valid = await emailClaim()
+  const signature = await bind(valid)
+  await assert.rejects(claimEmail(valid, { signature: await bind(valid, impostor) }), revertsWith('InvalidAttestation'))
+  for (const change of [{ emailId: `0x${'e2'.repeat(32)}` }, { blindedEmail: `0x00${'b2'.repeat(31)}` }] as const) {
+    await assert.rejects(claimEmail({ ...valid, ...change }, { signature }), revertsWith('InvalidAttestation'))
+  }
+  await assert.rejects(claimEmail(await emailClaim({ emailId: zeroHash })), revertsWith('InvalidEmailProfile'))
+  await assert.rejects(claimEmail(await emailClaim({ commitment: zeroHash })), revertsWith('InvalidEmailClaim'))
+  await assert.rejects(claimEmail(await emailClaim({ claimNumber: 2n })), revertsWith('WrongClaimNumber'))
+})
+
+test('a claim code fits one proof field, differs between contracts and stops working after 256 blocks', async () => {
+  const claim = await emailClaim()
+  const code = await codeOf(claim)
+  assert.match(code, /^0x00/)
+  const first = contract
+  contract = await deploy(compiled, [attestor.address, verifier, KEY_ROOT])
+  assert.notEqual(await codeOf(claim), code)
+  contract = first
+
+  const [signature, proof] = [await bind(claim), await proofOf(claim)]
+  await assert.rejects(codeOf({ ...claim, anchorBlock: claim.anchorBlock + 1000n }), revertsWith('ClaimCodeExpired'))
+  await chain.mine({ blocks: 257 })
+  await assert.rejects(claimEmail(claim, { signature, proof }), revertsWith('ClaimCodeExpired'))
+})
+
+test('the attestor, verifier and signing keys are required at deployment', async () => {
+  const reverts = (args: unknown[], name: string) =>
+    assert.rejects(chain.call({ account: reviewer, data: encodeDeployData({ ...compiled, args }) }), (error: Error) => {
+      assert.ok(error.message.includes(toFunctionSelector(`${name}()`)), error.message)
+      return true
+    })
+  await reverts([zeroAddress, verifier, KEY_ROOT], 'InvalidAttestor')
+  await reverts([attestor.address, other, KEY_ROOT], 'InvalidEmailVerifier')
+  await reverts([attestor.address, verifier, zeroHash], 'InvalidEmailVerifier')
+})
+
+test('a new proof of control replaces the claim, and an old email cannot bring it back', async () => {
   const first = await emailClaim()
-  const signature = await signClaim(first)
-  await claimEmail(first, signature)
+  const [signature, proof] = [await bind(first), await proofOf(first)]
+  await claimEmail(first, { signature, proof })
   await register(reviewer, 'casey_01')
   await write({ functionName: 'publishEmailLink', args: [emailId, SALT, RELEASE_LOCK] }, reviewer)
   await claimEmail(await emailClaim({ commitment: commitmentFor(other), claimNumber: 2n }))
   const profile = await emailProfile()
   assert.deepEqual([profile.commitment, profile.publicOwner], [commitmentFor(other), zeroAddress])
-  await assert.rejects(claimEmail(first, signature), revertsWith('WrongClaimNumber'))
+  await assert.rejects(claimEmail(first, { signature, proof }), revertsWith('WrongClaimNumber'))
+  await assert.rejects(claimEmail({ ...first, claimNumber: 3n }, { signature, proof }), revertsWith('InvalidEmailProof'))
   await assert.rejects(
     write({ functionName: 'releaseEmail', args: [emailId, emailOwnerHash(reviewer, SALT), RELEASE_KEY] }), revertsWith('WrongEmailOwner'),
   )

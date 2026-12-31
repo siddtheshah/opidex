@@ -2,7 +2,7 @@
 
 ## Status
 
-Draft, proposed 2026-12-30. Not ready to accept: see [Blockers](#blockers). If accepted, it replaces the attestor in [ADR 0002](0002-payment-attestations.md) for Stripe payments. [ADR 0005](0005-symmetric-review-tickets.md) proposes replacing the salted hash and allowing one profile per email account. [ADR 0006](0006-privacy-and-anonymity.md) proposes hiding links and replacing the handle in checkout tags with a code for each seller. [ADR 0008](0008-email-profiles.md) supersedes the parts marked below.
+Draft, proposed 2026-12-30. Not ready to accept: see [Blockers](#blockers). If accepted, it replaces the attestor in [ADR 0002](0002-payment-attestations.md) for Stripe payments. [ADR 0005](0005-symmetric-review-tickets.md) proposes replacing the salted hash and allowing one profile per email account. [ADR 0006](0006-privacy-and-anonymity.md) proposes hiding links and replacing the handle in checkout tags with a code for each seller. [ADR 0008](0008-email-profiles.md) supersedes the parts marked below, and [ADR 0009](0009-email-proofs.md) builds the email proof on localnet.
 
 ## Context
 
@@ -87,7 +87,7 @@ Each of these could change the decision.
 2. **Payment identifier**: the signed part of a receipt must contain a stable payment ID. Otherwise one payment could be reviewed twice.
 3. **Signed recipient**: the signature must cover the recipient's email, with its tag intact.
 4. **Duplicate and hostile tickets**: a merchant's ticket and a receipt for the same payment must count once, and a merchant must not be able to use up its customer's ticket.
-5. **Proof speed**: proofs must run in an ordinary browser. If they need a server, it would see the user's email.
+5. **Proof speed**: proofs must run in an ordinary browser. If they need a server, it would see the user's email. **Settled for the linking message** by [ADR 0009](0009-email-proofs.md): a claim takes about 15 seconds in desktop Chromium. Receipts are longer and not measured.
 
 ## Open questions
 

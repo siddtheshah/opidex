@@ -1,8 +1,48 @@
-import { encodeAbiParameters, keccak256, numberToHex, stringToHex, type Address, type Hex } from 'viem'
+import {
+  concat,
+  encodeAbiParameters,
+  keccak256,
+  numberToHex,
+  pad,
+  sha256,
+  slice,
+  stringToHex,
+  type Address,
+  type Hex,
+} from 'viem'
 
-/** How the attestor checked that a claimant controls an email account. */
-export const EmailProofType = { MockMailbox: 1, SignedMessage: 2 } as const
-export type EmailProofType = (typeof EmailProofType)[keyof typeof EmailProofType]
+/** Says that a mail provider signs messages from a domain with this 2048-bit RSA key. */
+export interface SigningKey {
+  domain: string
+  modulus: Hex
+}
+
+/** What the contract needs, besides a proof, to link an email profile to a hidden owner. */
+export interface EmailClaim {
+  emailId: Hex
+  commitment: Hex
+  claimNumber: bigint
+  /** A recent block. Its hash makes the claim code impossible to know in advance. */
+  anchorBlock: bigint
+  /** The email behind a random value. The proof is about this, and the attestor connects it to the email ID. */
+  blindedEmail: Hex
+}
+
+/** JSON form of a claim, with integers as decimal strings. */
+export interface EmailClaimJson extends Omit<EmailClaim, 'claimNumber' | 'anchorBlock'> {
+  claimNumber: string
+  anchorBlock: string
+}
+
+/** The attestor's statement that a blinded email and an email ID belong to the same email account. */
+export interface EmailBinding {
+  emailId: Hex
+  /** Normalized. */
+  email: string
+  blinding: Hex
+  blindedEmail: Hex
+  signature: Hex
+}
 
 /**
  * Returns the one form of an email that gets a profile: lowercase, without a "+tag".
@@ -67,3 +107,10 @@ export function emailLinkKeys(secret: Hex, owner: Address, emailId: Hex, claimNu
   const releaseLock = emailReleaseLock(releaseKey)
   return { salt, ownerHash, releaseKey, releaseLock, commitment: emailCommitment(emailId, ownerHash, releaseLock) }
 }
+
+/** A claim message has this subject, followed by the claim code. The proof checks the exact text. */
+export const CLAIM_SUBJECT = 'Opidex claim '
+
+/** Hides a normalized email behind 32 random bytes, so that a public proof can name it. Fits one proof field. */
+export const blindEmail = (email: string, blinding: Hex): Hex =>
+  pad(slice(sha256(concat([blinding, stringToHex(email)])), 1), { size: 32 })

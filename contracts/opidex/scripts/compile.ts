@@ -12,19 +12,66 @@ const ABI_PATH = fileURLToPath(new URL('../../../packages/protocol/src/generated
 
 interface SolcOutput {
   errors?: { severity: string; formattedMessage: string; sourceLocation?: { file: string } }[]
-  contracts: Record<string, Record<string, { abi: Abi; evm: { bytecode: { object: string } } }>>
+  contracts: Record<string, Record<string, { abi: Abi; evm: { bytecode: Bytecode } }>>
 }
 
-/** Compiles Opidex.sol with the pinned npm compiler. Errors, and warnings in our own source, throw. */
-export function compileOpidex(): { abi: Abi; bytecode: Hex } {
-  const source = readFileSync(new URL('../src/Opidex.sol', import.meta.url), 'utf8')
+interface Bytecode {
+  object: string
+  linkReferences: Record<string, Record<string, { start: number; length: number }[]>>
+}
+
+export interface CompiledContract {
+  abi: Abi
+  bytecode: Hex
+}
+
+/** Compiles Opidex.sol. Errors, and warnings in our own source, throw. */
+export function compileOpidex(): CompiledContract {
+  const { abi, evm } = compile('Opidex.sol', 200, ['Opidex']).Opidex!
+  return { abi, bytecode: `0x${evm.bytecode.object}` }
+}
+
+/** Compiles the generated verifier of email proofs, and deploys it with the libraries that it calls. */
+export async function deployEmailVerifier<Address extends string>(
+  deploy: (contract: CompiledContract) => Promise<Address>,
+): Promise<Address> {
+  // Optimized for size, because the generated code is close to the contract size limit.
+  const contracts = compile('generated/EmailClaimVerifier.sol', 1, ['HonkVerifier', 'RelationsLib', 'ZKTranscriptLib'])
+  const libraries = new Map<string, Address>()
+  for (const name of ['RelationsLib', 'ZKTranscriptLib', 'HonkVerifier']) {
+    const { abi, evm } = contracts[name]!
+    let code = evm.bytecode.object
+    // Every library is in the same file, so there is one group of references at most.
+    const [references = {}] = Object.values(evm.bytecode.linkReferences)
+    for (const [library, places] of Object.entries(references)) {
+      const address = libraries.get(library)
+      if (!address) throw new Error(`${name} needs the library ${library}, which is not deployed`)
+      for (const { start, length } of places) {
+        code = code.slice(0, 2 * start) + address.slice(2) + code.slice(2 * (start + length))
+      }
+    }
+    libraries.set(name, await deploy({ abi, bytecode: `0x${code}` }))
+  }
+  return libraries.get('HonkVerifier')!
+}
+
+/** The stand-in verifier for contract tests. */
+export function compileExactVerifier(): CompiledContract {
+  const { abi, evm } = compile('../test/ExactVerifier.sol', 200, ['ExactVerifier']).ExactVerifier!
+  return { abi, bytecode: `0x${evm.bytecode.object}` }
+}
+
+/** Uses the pinned npm compiler. `file` is relative to src. */
+function compile(file: string, runs: number, names: string[]): SolcOutput['contracts'][string] {
   const input = {
     language: 'Solidity',
-    sources: { 'Opidex.sol': { content: source } },
+    sources: { [file]: { content: readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8') } },
     settings: {
       evmVersion: 'cancun',
-      optimizer: { enabled: true, runs: 200 },
-      outputSelection: { 'Opidex.sol': { Opidex: ['abi', 'evm.bytecode.object'] } },
+      optimizer: { enabled: true, runs },
+      outputSelection: {
+        [file]: Object.fromEntries(names.map((name) => [name, ['abi', 'evm.bytecode.object', 'evm.bytecode.linkReferences']])),
+      },
     },
   }
   const output = JSON.parse(
@@ -36,9 +83,9 @@ export function compileOpidex(): { abi: Abi; bytecode: Hex } {
     ({ severity, sourceLocation }) => severity === 'error' || !sourceLocation?.file.startsWith('@openzeppelin/'),
   )
   if (problems.length) throw new Error(problems.map((problem) => problem.formattedMessage).join('\n'))
-  const contract = output.contracts['Opidex.sol']?.Opidex
-  if (!contract) throw new Error('Compiler returned no Opidex contract')
-  return { abi: contract.abi, bytecode: `0x${contract.evm.bytecode.object}` }
+  const contracts = output.contracts[file]
+  for (const name of names) if (!contracts?.[name]) throw new Error(`Compiler returned no ${name} contract`)
+  return contracts!
 }
 
 export function renderAbiModule(abi: Abi): string {
