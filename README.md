@@ -31,27 +31,27 @@ Leave that running and start the web app in a second terminal:
 npm run dev
 ```
 
-Open the URL Vite prints, register a handle, choose **Northwind Movers**, and submit a complaint with the transaction ID `pi_mock_northwind_001`. See the [installation guide](INSTALL.md) for other transactions, ports and troubleshooting.
+Open the URL Vite prints, register a profile, choose **Northwind Movers**, and submit a complaint with the transaction ID `pi_mock_northwind_001`. See the [installation guide](INSTALL.md) for other transactions, ports and troubleshooting.
 
 ## How a review is published
 
-1. The customer registers a handle on the contract.
+1. The customer registers a profile, with a handle, on the contract.
 2. They enter a transaction ID on a business's profile.
-3. The attestor looks up the payment and signs a record of it. The signature is valid for 15 minutes, for that account only.
+3. The attestor looks up the payment and signs a record of it. The signature is valid for 15 minutes, for that customer's address only.
 4. The attestor's relay stores the review text on Arweave. The browser downloads it again and checks the hash.
-5. The customer's account sends the signed payment, the Arweave ID and the hash to the contract. The contract marks the payment as used and adds the review to the profile.
+5. The customer's address sends the signed payment, the Arweave ID and the hash to the contract. The contract marks the payment as used and adds the review to the profile.
 
 ## Email profiles
 
-A profile can also belong to an email address. Anyone can create one for any address, and it stays unclaimed until someone proves that they control the mailbox. An account can claim several emails.
+A profile can also belong to an email account. Anyone can create one for any email account, and it stays unclaimed until someone proves that they control the mailbox. One registered profile can claim several email accounts.
 
-The chain stores a keyed hash instead of the address, and hides which account holds it unless the owner makes that public. Mailboxes are mocked for now. Try `alex@example.com` with the code `mock-alex`, and see [ADR 0008](contracts/opidex/adrs/0008-email-profiles.md) for the design.
+The chain stores a keyed hash instead of the email, and hides which registered profile holds it unless the owner makes that public. Mailboxes are mocked for now. Try `alex@example.com` with the code `mock-alex`, and see [ADR 0008](contracts/opidex/adrs/0008-email-profiles.md) for the design.
 
 ## Workspace
 
 | Package | Path | Purpose |
 | --- | --- | --- |
-| `@opidex/web` | [`apps/web`](apps/web) | React app for accounts, profiles and reviews |
+| `@opidex/web` | [`apps/web`](apps/web) | React app for profiles, email claims and reviews |
 | `@opidex/attestor` | [`services/attestor`](services/attestor) | Checks payments and mailboxes, signs records, and relays text to Arweave and email claims to Ethereum |
 | `@opidex/protocol` | [`packages/protocol`](packages/protocol) | Shared types, hashing, review format and client |
 | `@opidex/contracts` | [`contracts/opidex`](contracts/opidex) | Solidity contract and [design decisions](contracts/opidex/adrs/README.md) |

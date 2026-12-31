@@ -15,7 +15,7 @@ export interface EmailProfileOptions {
   now?: () => number
 }
 
-/** Opens and claims profiles for email addresses. Addresses are never stored, logged or put on-chain. */
+/** Opens and claims profiles for email accounts. Emails are never stored, logged or put on-chain. */
 export class EmailProfileService {
   readonly #signer: LocalAccount
   readonly #domain: ReturnType<typeof attestationDomain>
@@ -38,7 +38,7 @@ export class EmailProfileService {
     return { emailId: this.#emailId(requireEmail(requireObject(input).email)) }
   }
 
-  /** Anyone may open a profile for any address. It starts unclaimed. */
+  /** Anyone may open a profile for any email account. It starts unclaimed. */
   async open(input: unknown): Promise<{ emailId: Hex }> {
     const emailId = this.#emailId(requireEmail(requireObject(input).email))
     const signature = await this.#signer.signTypedData({
@@ -51,7 +51,7 @@ export class EmailProfileService {
     return { emailId }
   }
 
-  /** Links an address to a hidden account once its mailbox is proven. The attestor sees only the commitment. */
+  /** Links an email account to a hidden owner once its mailbox is proven. The attestor sees only the commitment. */
   async claim(input: unknown): Promise<{ emailId: Hex }> {
     const body = requireObject(input)
     const email = requireEmail(body.email)
@@ -60,7 +60,7 @@ export class EmailProfileService {
       throw new AttestorError('INVALID_REQUEST', 'claimNumber must be a positive decimal string')
     }
     if (!(await this.#verifier.verify(email, commitment, body.evidence))) {
-      throw new AttestorError('EMAIL_NOT_VERIFIED', 'This does not prove that you control the email address')
+      throw new AttestorError('EMAIL_NOT_VERIFIED', 'This does not prove that you control the email account')
     }
     const claim: SignedEmailClaim = {
       emailId: this.#emailId(email),

@@ -79,14 +79,14 @@ test('a stopped attestor behind a proxy gives a clear error', async (t) => {
   })
 })
 
-test('every spelling of an email address gives one normalized form', () => {
+test('every spelling of an email gives one normalized form', () => {
   for (const email of ['alex@example.com', ' Alex@Example.COM ', 'alex+opx-casey@example.com', 'alex+a+b@example.com']) {
     assert.equal(normalizeEmail(email), 'alex@example.com')
   }
   assert.equal(normalizeEmail("a.o'neil@mail.example.co"), "a.o'neil@mail.example.co")
 })
 
-test('invalid email addresses are rejected without repeating them', () => {
+test('invalid emails are rejected without repeating them', () => {
   const invalid = [
     '', 'secret', 'secret@', '@example.com', '+secret@example.com', 'secret@localhost', 'a@secret@example.com',
     '.secret@example.com', 'sec..ret@example.com', 'sec ret@example.com', 'sеcret@example.com', 'secret@-example.com',
@@ -94,7 +94,7 @@ test('invalid email addresses are rejected without repeating them', () => {
   ]
   for (const email of invalid) {
     assert.throws(() => normalizeEmail(email), (error: Error) => {
-      assert.match(error.message, /^Enter a valid email address/)
+      assert.match(error.message, /^Enter a valid email account/)
       assert.ok(!error.message.includes('secret'))
       return true
     })
@@ -104,9 +104,9 @@ test('invalid email addresses are rejected without repeating them', () => {
 test('each claim of an email has its own salt and commitment', () => {
   const secret = hashContent(new Uint8Array([1]))
   const [first, second] = [emailIdFor('a'), emailIdFor('b')]
-  const account = `0x${'11'.repeat(20)}` as const
+  const owner = `0x${'11'.repeat(20)}` as const
   const commit = (id: typeof first, claimNumber: bigint) =>
-    emailCommitment(id, emailOwnerHash(account, emailLinkSalt(secret, id, claimNumber)))
+    emailCommitment(id, emailOwnerHash(owner, emailLinkSalt(secret, id, claimNumber)))
   assert.equal(commit(first, 1n), commit(first, 1n))
   assert.equal(new Set([commit(first, 1n), commit(first, 2n), commit(second, 1n)]).size, 3)
 })

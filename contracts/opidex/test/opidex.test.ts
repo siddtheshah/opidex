@@ -64,7 +64,7 @@ beforeEach(async () => {
 
 async function register(account: Address, handle: string) {
   const { request } = await chain.simulateContract({
-    address: contract, abi: opidexAbi, account, functionName: 'registerAccount', args: [handle],
+    address: contract, abi: opidexAbi, account, functionName: 'registerProfile', args: [handle],
   })
   await chain.waitForTransactionReceipt({ hash: await chain.writeContract({ ...request, chain: null }) })
 }
@@ -154,7 +154,7 @@ test('reviewed volume is kept separately per currency', async () => {
   assert.equal(await volume('EUR'), 7n)
 })
 
-test('a payment cannot be reviewed twice, even by another account', async () => {
+test('a payment cannot be reviewed twice, even by another profile', async () => {
   await register(reviewer, 'casey_01')
   await register(other, 'jordan')
   await openEntity()
@@ -189,7 +189,7 @@ test('only a current attestation issued to the caller for this contract is accep
   }
 })
 
-test('a review needs a registered account, an open profile, a payment and content', async () => {
+test('a review needs a registered profile, an open profile, a payment and content', async () => {
   await assert.rejects(submit(await payment()), revertsWith('NotRegistered'))
   await register(reviewer, 'casey_01')
   await assert.rejects(submit(await payment()), revertsWith('UnknownEntity'))
@@ -257,7 +257,7 @@ async function openEmail(id = emailId, signer = attestor) {
   await write({ functionName: 'openEmailProfile', args: [id, signature] })
 }
 
-const commitmentFor = (account: Address, id = emailId, salt = SALT) => emailCommitment(id, emailOwnerHash(account, salt))
+const commitmentFor = (owner: Address, id = emailId, salt = SALT) => emailCommitment(id, emailOwnerHash(owner, salt))
 
 async function emailClaim(overrides: Partial<EmailClaim> = {}): Promise<EmailClaim> {
   const { timestamp } = await chain.getBlock()
@@ -289,7 +289,7 @@ test('anyone can open an unclaimed email profile once, with an attested ID', asy
   await assert.rejects(openEmail(), revertsWith('EmailProfileExists'))
 })
 
-test('claiming opens a missing profile, and never shows the account', async () => {
+test('claiming opens a missing profile, and never shows the owner', async () => {
   const claim = await emailClaim()
   await claimEmail(claim)
   const profile = await emailProfile()
@@ -367,7 +367,7 @@ test('releasing or losing a claim keeps the profile and its reviews', async () =
   }
 })
 
-test('only the hidden owner can make a link public, and one account can own several', async () => {
+test('only the hidden owner can make a link public, and one profile can hold several', async () => {
   const second: Hex = `0x${'e2'.repeat(32)}`
   await claimEmail(await emailClaim())
   await claimEmail(await emailClaim({ emailId: second, commitment: commitmentFor(reviewer, second) }))

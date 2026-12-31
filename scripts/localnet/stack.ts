@@ -66,9 +66,9 @@ export async function startLocalnet(options: LocalnetOptions): Promise<Localnet>
     const wallet = createWalletClient({ transport: http(anvil.url) })
     const addresses = await wallet.getAddresses()
     const deployer = addresses[0]
-    // Separate from the deployer and the accounts that the web app offers.
-    const relayAccount = addresses[9]
-    if (!deployer || !relayAccount) throw new Error('anvil returned too few funded accounts')
+    // Separate from the deployer and the addresses that the web app offers.
+    const relayAddress = addresses[9]
+    if (!deployer || !relayAddress) throw new Error('anvil returned too few funded addresses')
 
     const signer = privateKeyToAccount(generatePrivateKey())
     const { abi, bytecode } = compileOpidex()
@@ -102,7 +102,7 @@ export async function startLocalnet(options: LocalnetOptions): Promise<Localnet>
       // Like the attestor key, this lasts only as long as the local chain it belongs to.
       hashKey: randomBytes(32),
       verifier: new MockMailboxVerifier(mailboxes),
-      relay: new ChainRelay(anvil.url, contractAddress, relayAccount),
+      relay: new ChainRelay(anvil.url, contractAddress, relayAddress),
     })
     const server = createAttestorServer(service, emails, deployment).listen(options.attestorPort, '127.0.0.1')
     await once(server, 'listening')

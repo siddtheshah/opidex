@@ -129,25 +129,6 @@ export const opidexAbi = [
   },
   {
     "anonymous": false,
-    "inputs": [
-      {
-        "indexed": true,
-        "internalType": "address",
-        "name": "account",
-        "type": "address"
-      },
-      {
-        "indexed": false,
-        "internalType": "string",
-        "name": "handle",
-        "type": "string"
-      }
-    ],
-    "name": "AccountRegistered",
-    "type": "event"
-  },
-  {
-    "anonymous": false,
     "inputs": [],
     "name": "EIP712DomainChanged",
     "type": "event"
@@ -251,6 +232,25 @@ export const opidexAbi = [
       }
     ],
     "name": "EntityOpened",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "owner",
+        "type": "address"
+      },
+      {
+        "indexed": false,
+        "internalType": "string",
+        "name": "handle",
+        "type": "string"
+      }
+    ],
+    "name": "ProfileRegistered",
     "type": "event"
   },
   {
@@ -510,7 +510,7 @@ export const opidexAbi = [
     "inputs": [
       {
         "internalType": "address",
-        "name": "account",
+        "name": "owner",
         "type": "address"
       }
     ],
@@ -799,7 +799,7 @@ export const opidexAbi = [
         "type": "string"
       }
     ],
-    "name": "registerAccount",
+    "name": "registerProfile",
     "outputs": [],
     "stateMutability": "nonpayable",
     "type": "function"

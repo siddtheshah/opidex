@@ -190,7 +190,7 @@ function setupEmails(hashKey = new Uint8Array(32).fill(7)) {
     claim: async (claim, signature) => { relayed.push({ claim, signature }) },
     release: async (released) => { relayed.push({ released }) },
   }
-  const verifier = new MockMailboxVerifier([{ address: 'alex@example.com', accessCode: 'mock-alex' }])
+  const verifier = new MockMailboxVerifier([{ email: 'alex@example.com', accessCode: 'mock-alex' }])
   const emails = new EmailProfileService({ signer, chainId, contract, hashKey, verifier, relay, now: () => START })
   return { emails, relayed }
 }
@@ -239,8 +239,8 @@ test('a claim is signed only for whoever controls the mailbox', async () => {
 })
 
 test('mock mailboxes must be consistent', () => {
-  const mailbox = { address: 'alex@example.com', accessCode: 'x' }
+  const mailbox = { email: 'alex@example.com', accessCode: 'x' }
   assert.throws(() => new MockMailboxVerifier([mailbox, mailbox]), { message: /Duplicate/ })
-  assert.throws(() => new MockMailboxVerifier([{ ...mailbox, address: 'Alex+a@example.com' }]), { message: /untagged/ })
+  assert.throws(() => new MockMailboxVerifier([{ ...mailbox, email: 'Alex+a@example.com' }]), { message: /untagged/ })
   assert.throws(() => new MockMailboxVerifier([{ ...mailbox, accessCode: '' }]), { message: /access code/ })
 })

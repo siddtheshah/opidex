@@ -3,7 +3,7 @@ import { BaseError, ContractFunctionRevertedError } from 'viem'
 const CONTRACT_ERRORS: Record<string, string> = {
   InvalidHandle: 'Use 3–32 characters: lowercase letters, numbers and underscores.',
   HandleTaken: 'That handle is taken.',
-  AlreadyRegistered: 'This account is already registered.',
+  AlreadyRegistered: 'This address already has a registered profile.',
   PaymentAlreadyReviewed: 'This transaction already has a review.',
   AttestationExpired: 'The payment check expired. Submit again.',
 }

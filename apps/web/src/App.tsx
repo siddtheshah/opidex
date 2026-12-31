@@ -1,20 +1,21 @@
 import { OpidexClient, type EntitySummary } from '@opidex/protocol'
 import { useCallback, useEffect, useState } from 'react'
 import type { Address } from 'viem'
-import { AccountPanel } from './AccountPanel.tsx'
+import { ProfilePanel } from './ProfilePanel.tsx'
 import { EmailProfiles } from './EmailProfiles.tsx'
 import { EntityProfile } from './EntityProfile.tsx'
 import { complaints, describeError } from './format.ts'
 
-export interface Account {
+/** A local wallet. Its handle is null until its address registers a profile. */
+export interface Wallet {
   address: Address
   handle: string | null
 }
 
 export function App() {
   const [client, setClient] = useState<OpidexClient | null>(null)
-  const [accounts, setAccounts] = useState<Account[]>([])
-  const [accountIndex, setAccountIndex] = useState(0)
+  const [wallets, setWallets] = useState<Wallet[]>([])
+  const [walletIndex, setWalletIndex] = useState(0)
   const [entities, setEntities] = useState<EntitySummary[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -22,13 +23,13 @@ export function App() {
   const [error, setError] = useState<string | null>(null)
 
   const refresh = useCallback(async (connected: OpidexClient) => {
-    // The first local account deploys the contract, so it is not offered as a reviewer.
-    const addresses = (await connected.localAccounts()).slice(1, 5)
-    const [loadedAccounts, loadedEntities] = await Promise.all([
+    // The first local address deploys the contract, so it is not offered as a reviewer.
+    const addresses = (await connected.localAddresses()).slice(1, 5)
+    const [loadedWallets, loadedEntities] = await Promise.all([
       Promise.all(addresses.map(async (address) => ({ address, handle: await connected.handleOf(address) }))),
       connected.listEntities(),
     ])
-    setAccounts(loadedAccounts)
+    setWallets(loadedWallets)
     setEntities(loadedEntities)
   }, [])
 
@@ -52,8 +53,8 @@ export function App() {
       </main>
     )
   }
-  const account = accounts[accountIndex]
-  if (!client || !account) return <main className="notice">Connecting to localnet…</main>
+  const wallet = wallets[walletIndex]
+  if (!client || !wallet) return <main className="notice">Connecting to localnet…</main>
 
   const selected = entities.find((entity) => entity.id === selectedId)
   // Never rejects: a failed reload must not make a finished transaction look like it failed.
@@ -77,22 +78,22 @@ export function App() {
             Your change went through, but this page could not update. Reload to see it. ({refreshError})
           </p>
         )}
-        <AccountPanel
-          key={account.address}
+        <ProfilePanel
+          key={wallet.address}
           client={client}
-          accounts={accounts}
-          selected={accountIndex}
-          onSelect={setAccountIndex}
+          wallets={wallets}
+          selected={walletIndex}
+          onSelect={setWalletIndex}
           onChanged={onChanged}
           busy={busy}
           setBusy={setBusy}
         />
         {selected ? (
           <EntityProfile
-            key={`${selected.id}:${account.address}`}
+            key={`${selected.id}:${wallet.address}`}
             client={client}
             entity={selected}
-            account={account}
+            wallet={wallet}
             onBack={() => setSelectedId(null)}
             onChanged={onChanged}
             busy={busy}
@@ -114,7 +115,7 @@ export function App() {
                 ))}
               </ul>
             </section>
-            <EmailProfiles key={account.address} client={client} account={account} busy={busy} setBusy={setBusy} />
+            <EmailProfiles key={wallet.address} client={client} wallet={wallet} busy={busy} setBusy={setBusy} />
           </>
         )}
       </main>

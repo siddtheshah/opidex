@@ -13,24 +13,24 @@ import {
 import type { EmailProfileRelay, SignedEmailClaim } from './types.ts'
 
 const REFUSALS: Record<string, [AttestorErrorCode, string]> = {
-  WrongClaimNumber: ['CLAIM_CONFLICT', 'This email was claimed in the meantime. Try again'],
-  EmailNotClaimed: ['EMAIL_NOT_CLAIMED', 'This email is not claimed'],
-  WrongEmailOwner: ['WRONG_EMAIL_OWNER', 'This account does not hold the email'],
+  WrongClaimNumber: ['CLAIM_CONFLICT', 'This email account was claimed in the meantime. Try again'],
+  EmailNotClaimed: ['EMAIL_NOT_CLAIMED', 'This email account is not claimed'],
+  WrongEmailOwner: ['WRONG_EMAIL_OWNER', 'Your profile does not hold this email account'],
 }
 
-/** Sends email profile transactions from one shared account that pays the gas. */
+/** Sends email profile transactions from one shared address that pays the gas. */
 export class ChainRelay implements EmailProfileRelay {
   readonly #contract: Address
-  readonly #account: Account | Address
+  readonly #sender: Account | Address
   readonly #public
   readonly #wallet
   #lastSend: Promise<unknown> = Promise.resolve()
 
-  constructor(rpcUrl: string, contract: Address, account: Account | Address) {
+  constructor(rpcUrl: string, contract: Address, sender: Account | Address) {
     this.#contract = contract
-    this.#account = account
+    this.#sender = sender
     this.#public = createPublicClient({ transport: http(rpcUrl), pollingInterval: 100 })
-    this.#wallet = createWalletClient({ account, transport: http(rpcUrl) })
+    this.#wallet = createWalletClient({ account: sender, transport: http(rpcUrl) })
   }
 
   async open(emailId: Hex, signature: Hex): Promise<void> {
@@ -40,7 +40,7 @@ export class ChainRelay implements EmailProfileRelay {
         this.#public.simulateContract({
           address: this.#contract,
           abi: opidexAbi,
-          account: this.#account,
+          account: this.#sender,
           functionName: 'openEmailProfile',
           args: [emailId, signature],
         }),
@@ -56,7 +56,7 @@ export class ChainRelay implements EmailProfileRelay {
       this.#public.simulateContract({
         address: this.#contract,
         abi: opidexAbi,
-        account: this.#account,
+        account: this.#sender,
         functionName: 'claimEmail',
         args: [claim, signature],
       }),
@@ -68,7 +68,7 @@ export class ChainRelay implements EmailProfileRelay {
       this.#public.simulateContract({
         address: this.#contract,
         abi: opidexAbi,
-        account: this.#account,
+        account: this.#sender,
         functionName: 'releaseEmail',
         args: [emailId, ownerHash],
       }),
@@ -96,7 +96,7 @@ export class ChainRelay implements EmailProfileRelay {
     if (receipt.status !== 'success') await explain(simulate, new Error(`Relay transaction ${hash} reverted`))
   }
 
-  /** Everyone shares one account, so sends that overlap would pick the same nonce and fail. */
+  /** Everyone shares one sending address, so sends that overlap would pick the same nonce and fail. */
   #inTurn<T>(send: () => Promise<T>): Promise<T> {
     const turn = this.#lastSend.then(send)
     this.#lastSend = turn.catch(() => undefined)

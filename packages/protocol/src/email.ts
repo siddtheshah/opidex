@@ -1,12 +1,12 @@
 import { encodeAbiParameters, keccak256, type Address, type Hex } from 'viem'
 
-/** How the attestor checked that a claimant controls an email address. */
+/** How the attestor checked that a claimant controls an email account. */
 export const EmailProofType = { MockMailbox: 1, SignedMessage: 2 } as const
 export type EmailProofType = (typeof EmailProofType)[keyof typeof EmailProofType]
 
 /**
- * Returns the one form of an address that gets a profile: lowercase, without a "+tag".
- * Errors never repeat the address, because they can reach logs.
+ * Returns the one form of an email that gets a profile: lowercase, without a "+tag".
+ * Errors never repeat the email, because they can reach logs.
  */
 export function normalizeEmail(input: string): string {
   const [local = '', domain = '', ...rest] = input.trim().toLowerCase().split('@')
@@ -18,7 +18,7 @@ export function normalizeEmail(input: string): string {
     base.length <= 64 &&
     /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/.test(domain) &&
     domain.length <= 253
-  if (!valid) throw new Error('Enter a valid email address, such as name@example.com')
+  if (!valid) throw new Error('Enter a valid email account, such as name@example.com')
   return `${base}@${domain}`
 }
 
@@ -41,9 +41,9 @@ export const emailLinkSalt = (secret: Hex, emailId: Hex, claimNumber: bigint): H
     encodeAbiParameters([{ type: 'bytes32' }, { type: 'bytes32' }, { type: 'uint64' }], [secret, emailId, claimNumber]),
   )
 
-/** Proves ownership of a link without showing the account. */
-export const emailOwnerHash = (account: Address, salt: Hex): Hex =>
-  keccak256(encodeAbiParameters([{ type: 'address' }, { type: 'bytes32' }], [account, salt]))
+/** Proves ownership of a link without showing the owner's address. */
+export const emailOwnerHash = (owner: Address, salt: Hex): Hex =>
+  keccak256(encodeAbiParameters([{ type: 'address' }, { type: 'bytes32' }], [owner, salt]))
 
 /** What the contract stores for a claimed email. */
 export const emailCommitment = (emailId: Hex, ownerHash: Hex): Hex =>

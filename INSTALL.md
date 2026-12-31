@@ -28,7 +28,7 @@ npm run localnet:setup
 
 This starts both chains and the attestor, deploys the contract, and opens profiles for Northwind Movers and Brightline Contracting. Press Ctrl+C to stop. Every start on the same ports is a clean slate: chain data, the attestor key and the Arweave wallet are all replaced.
 
-| Service | Default address | Override |
+| Service | Default URL | Override |
 | --- | --- | --- |
 | Ethereum (anvil) | `http://127.0.0.1:8545` | `OPIDEX_RPC_PORT` |
 | Arweave (arlocal) | `http://127.0.0.1:1984` | `OPIDEX_ARWEAVE_PORT` |
@@ -50,9 +50,9 @@ Edit [`fixtures/localnet/transactions.json`](fixtures/localnet/transactions.json
 
 ## Mocked mailboxes
 
-Anyone can create a profile for any email address. To claim one, enter the mailbox's access code. It stands in for real proof that you control the address.
+Anyone can create a profile for any email account. To claim one, enter the mailbox's access code. It stands in for real proof that you control the account.
 
-| Email address | Access code |
+| Email account | Access code |
 | --- | --- |
 | `alex@example.com` | `mock-alex` |
 | `alex@work.example` | `mock-alex-work` |

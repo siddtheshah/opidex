@@ -30,14 +30,14 @@ export interface ContentStore {
   store(content: Uint8Array): Promise<string>
 }
 
-/** A way to check that someone controls an email address. The mock is the only one so far; signed messages come next. */
+/** A way to check that someone controls an email account. The mock is the only one so far; signed messages come next. */
 export interface MailboxVerifier {
   readonly proofType: EmailProofType
   /**
-   * `address` is normalized, so evidence for a tagged address must not pass: some providers give "a+b" to another person.
+   * `email` is normalized, so evidence for a tagged email must not pass: some providers give "a+b" to another person.
    * `claim` is the commitment being claimed. Real evidence must name it, so nobody can reuse a proof for their own claim.
    */
-  verify(address: string, claim: Hex, evidence: unknown): Promise<boolean>
+  verify(email: string, claim: Hex, evidence: unknown): Promise<boolean>
 }
 
 export interface SignedEmailClaim {

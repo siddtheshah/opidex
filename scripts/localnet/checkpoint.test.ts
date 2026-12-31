@@ -28,22 +28,22 @@ before(async () => {
   localnet = await startLocalnet({
     rpcPort: 0, arweavePort: await freePort(), attestorPort: 0, arweaveDirectory: join(directory, 'arweave'),
   })
-  const accounts = await localnet.client.localAccounts()
-  casey = accounts[1]!
-  jordan = accounts[2]!
-  taylor = accounts[3]!
+  const addresses = await localnet.client.localAddresses()
+  casey = addresses[1]!
+  jordan = addresses[2]!
+  taylor = addresses[3]!
 })
 after(async () => {
   await localnet?.stop()
   await rm(directory, { recursive: true, force: true })
 })
 
-test('checkpoint: a registered account reviews an entity with a mocked transaction ID', async () => {
+test('checkpoint: a registered profile reviews an entity with a mocked transaction ID', async () => {
   const { client, deployment } = localnet
-  const submission = { account: casey, entityId: northwind, transactionId: 'pi_mock_northwind_001', ...complaint }
-  await assert.rejects(client.submitReview(submission), { message: 'Register an account before submitting a review' })
+  const submission = { address: casey, entityId: northwind, transactionId: 'pi_mock_northwind_001', ...complaint }
+  await assert.rejects(client.submitReview(submission), { message: 'Register a profile before submitting a review' })
 
-  await client.registerAccount(casey, 'casey')
+  await client.registerProfile(casey, 'casey')
   const { arweaveTxId } = await client.submitReview(submission)
 
   const [review, ...rest] = await client.listReviews(northwind)
@@ -62,18 +62,18 @@ test('checkpoint: a registered account reviews an entity with a mocked transacti
   assert.ok(!stored.includes('pi_mock_northwind_001'), 'the raw transaction ID must stay private')
 })
 
-test('the same transaction cannot back a second review from another account', async () => {
+test('the same transaction cannot back a second review from another profile', async () => {
   const { client } = localnet
-  await client.registerAccount(jordan, 'jordan')
+  await client.registerProfile(jordan, 'jordan')
   await assert.rejects(
-    client.submitReview({ account: jordan, entityId: northwind, transactionId: 'pi_mock_northwind_001', ...complaint }),
+    client.submitReview({ address: jordan, entityId: northwind, transactionId: 'pi_mock_northwind_001', ...complaint }),
     { message: 'This transaction already has a review' },
   )
 })
 
 test('unknown, pending and mismatched transactions are refused', async () => {
   const submit = (transactionId: string, entityId = northwind) =>
-    localnet.client.submitReview({ account: jordan, entityId, transactionId, ...complaint })
+    localnet.client.submitReview({ address: jordan, entityId, transactionId, ...complaint })
   await assert.rejects(submit('pi_invented'), { code: 'TRANSACTION_NOT_FOUND' })
   await assert.rejects(submit('pi_mock_northwind_pending'), { code: 'TRANSACTION_NOT_SETTLED' })
   await assert.rejects(submit('pi_mock_voltcart_001'), { code: 'ENTITY_MISMATCH' })
@@ -83,8 +83,8 @@ test('two simultaneous first reviews of a business both succeed and open one pro
   const { client } = localnet
   assert.equal(await client.getEntity(voltcart), null)
   await Promise.all([
-    client.submitReview({ account: jordan, entityId: voltcart, transactionId: 'pi_mock_voltcart_001', ...complaint }),
-    client.submitReview({ account: casey, entityId: voltcart, transactionId: 'pi_mock_voltcart_002', ...complaint }),
+    client.submitReview({ address: jordan, entityId: voltcart, transactionId: 'pi_mock_voltcart_001', ...complaint }),
+    client.submitReview({ address: casey, entityId: voltcart, transactionId: 'pi_mock_voltcart_002', ...complaint }),
   ])
   const entity = await client.getEntity(voltcart)
   assert.deepEqual([entity?.name, entity?.reviewCount], ['VoltCart Electronics', 2])
@@ -93,7 +93,7 @@ test('two simultaneous first reviews of a business both succeed and open one pro
 
 test('altered or stalled text is flagged without hiding other reviews', async (t) => {
   const { client, deployment, attestorUrl } = localnet
-  await client.submitReview({ account: casey, entityId: northwind, transactionId: 'pi_mock_northwind_002', ...complaint })
+  await client.submitReview({ address: casey, entityId: northwind, transactionId: 'pi_mock_northwind_002', ...complaint })
   const [first, second] = await client.listReviews(northwind)
   assert.ok(first?.document && second?.document)
 
@@ -111,13 +111,13 @@ test('altered or stalled text is flagged without hiding other reviews', async (t
   assert.match(stalled?.documentError ?? '', /timeout/)
 })
 
-test('two accounts racing with one payment publish one review, and the loser learns why', async () => {
+test('two profiles racing with one payment publish one review, and the loser learns why', async () => {
   const { client } = localnet
   const brightline = entityIdFor('mock', 'acct_mock_brightline')
-  await client.registerAccount(taylor, 'taylor')
+  await client.registerProfile(taylor, 'taylor')
   const results = await Promise.allSettled(
-    [jordan, taylor].map((account) =>
-      client.submitReview({ account, entityId: brightline, transactionId: 'pi_mock_brightline_001', ...complaint }),
+    [jordan, taylor].map((address) =>
+      client.submitReview({ address, entityId: brightline, transactionId: 'pi_mock_brightline_001', ...complaint }),
     ),
   )
   const failures = results.filter((result) => result.status === 'rejected')
@@ -143,9 +143,9 @@ test('a stranger creates an email profile, and only the mailbox owner can claim 
   await assert.rejects(client.releaseEmail(jordan, created.id), { code: 'WRONG_EMAIL_OWNER' })
 })
 
-test('one account holds several emails, found again from its wallet alone', async () => {
+test('one profile holds several email accounts, found again from its wallet alone', async () => {
   const { client, deployment, attestorUrl } = localnet
-  // This address has no profile yet, so claiming it creates one.
+  // This email account has no profile yet, so claiming it creates one.
   const work = await client.claimEmail(casey, 'alex@work.example', 'mock-alex-work')
   const { emailId: home } = await client.lookUpEmail('alex@example.com')
   const freshDevice = new OpidexClient(deployment, attestorUrl)
@@ -157,7 +157,7 @@ test('one account holds several emails, found again from its wallet alone', asyn
   assert.equal((await client.getEmailProfile(home))?.claim?.publicOwner, null)
 })
 
-test('the mailbox decides: a new proof moves an email to another account', async () => {
+test('the mailbox decides: a new proof moves an email account to another profile', async () => {
   const { client } = localnet
   const { emailId } = await client.lookUpEmail('alex@example.com')
   await client.claimEmail(jordan, 'alex@example.com', 'mock-alex')
@@ -171,12 +171,12 @@ test('the mailbox decides: a new proof moves an email to another account', async
 test('simultaneous claims of one email leave one owner, and the loser learns why', async () => {
   const { client } = localnet
   const results = await Promise.allSettled(
-    [casey, taylor].map((account) => client.claimEmail(account, 'hello@northwind.example', 'mock-northwind')),
+    [casey, taylor].map((address) => client.claimEmail(address, 'hello@northwind.example', 'mock-northwind')),
   )
   const failures = results.filter((result) => result.status === 'rejected')
   // They can also run one after the other, in which case the second replaces the first.
   for (const { reason } of failures) assert.match(String(reason), /claimed in the meantime|did not record this claim/)
-  const owners = await Promise.all([casey, taylor].map((account) => client.listClaimedEmails(account)))
+  const owners = await Promise.all([casey, taylor].map((address) => client.listClaimedEmails(address)))
   const { emailId } = await client.lookUpEmail('hello@northwind.example')
   assert.equal(owners.flat().filter(({ id }) => id === emailId).length, 1)
 })
@@ -198,7 +198,7 @@ test('simultaneous requests for different emails all succeed', async () => {
   assert.deepEqual([refused.status, opened.status], ['rejected', 'fulfilled'])
 })
 
-test('relay transactions show neither the people nor the addresses involved', async () => {
+test('relay transactions show neither the people nor the emails involved', async () => {
   const { deployment } = localnet
   const chain = createPublicClient({ transport: http(deployment.rpcUrl) })
   const claims = await chain.getContractEvents({
@@ -207,9 +207,9 @@ test('relay transactions show neither the people nor the addresses involved', as
   assert.ok(claims.length >= 3)
   for (const { transactionHash } of claims) {
     const { from, input } = await chain.getTransaction({ hash: transactionHash })
-    for (const account of [casey, jordan, taylor]) {
-      assert.notEqual(from.toLowerCase(), account.toLowerCase())
-      assert.ok(!input.includes(account.slice(2).toLowerCase()))
+    for (const address of [casey, jordan, taylor]) {
+      assert.notEqual(from.toLowerCase(), address.toLowerCase())
+      assert.ok(!input.includes(address.slice(2).toLowerCase()))
     }
     assert.ok(!Buffer.from(input.slice(2), 'hex').toString('latin1').includes('example'))
   }

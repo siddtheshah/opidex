@@ -16,7 +16,7 @@ contract Opidex is EIP712 {
         OnChainPayment
     }
 
-    /// @notice How the attestor checked that a claimant controls an email address.
+    /// @notice How the attestor checked that a claimant controls an email account.
     enum EmailProofType {
         None,
         MockMailbox,
@@ -60,7 +60,7 @@ contract Opidex is EIP712 {
         bytes32 contentHash;
     }
 
-    /// @notice Proof of controlling an email address, issued by the attestor for one claim.
+    /// @notice Proof of controlling an email account, issued by the attestor for one claim.
     struct EmailClaim {
         bytes32 emailId;
         bytes32 commitment;
@@ -104,8 +104,8 @@ contract Opidex is EIP712 {
 
     address public immutable attestor;
 
-    mapping(address account => string handle) public handleOf;
-    mapping(bytes32 handleHash => address account) private _accountByHandle;
+    mapping(address owner => string handle) public handleOf;
+    mapping(bytes32 handleHash => address owner) private _ownerByHandle;
     mapping(bytes32 paymentKey => bool used) public paymentUsed;
     /// @notice Reviewed volume in minor units. Currencies are never added together.
     mapping(bytes32 entityId => mapping(bytes3 currency => uint256 amount)) public reviewedVolume;
@@ -116,7 +116,7 @@ contract Opidex is EIP712 {
     bytes32[] private _emailIds;
     mapping(bytes32 emailId => EmailLink) private _emailLinks;
 
-    event AccountRegistered(address indexed account, string handle);
+    event ProfileRegistered(address indexed owner, string handle);
     event EntityOpened(bytes32 indexed entityId, string name);
     event ReviewSubmitted(
         bytes32 indexed entityId,
@@ -156,8 +156,8 @@ contract Opidex is EIP712 {
         attestor = attestor_;
     }
 
-    /// @notice Registers the caller under a unique, permanent handle of 3-32 characters from a-z, 0-9 and _.
-    function registerAccount(string calldata handle) external {
+    /// @notice Registers a profile for the calling address under a unique, permanent handle of 3-32 characters from a-z, 0-9 and _.
+    function registerProfile(string calldata handle) external {
         if (bytes(handleOf[msg.sender]).length != 0) revert AlreadyRegistered();
         bytes calldata raw = bytes(handle);
         if (raw.length < 3 || raw.length > 32) revert InvalidHandle();
@@ -167,11 +167,11 @@ contract Opidex is EIP712 {
             if (!valid) revert InvalidHandle();
         }
         bytes32 handleHash = keccak256(raw);
-        if (_accountByHandle[handleHash] != address(0)) revert HandleTaken();
+        if (_ownerByHandle[handleHash] != address(0)) revert HandleTaken();
 
-        _accountByHandle[handleHash] = msg.sender;
+        _ownerByHandle[handleHash] = msg.sender;
         handleOf[msg.sender] = handle;
-        emit AccountRegistered(msg.sender, handle);
+        emit ProfileRegistered(msg.sender, handle);
     }
 
     /// @notice Opens an unofficial profile. Anyone may pay for it; the attestor vouches for the merchant's name.
@@ -223,18 +223,18 @@ contract Opidex is EIP712 {
         emit ReviewSubmitted(payment.entityId, msg.sender, payment.paymentKey, arweaveTxId, contentHash);
     }
 
-    /// @notice Opens an unclaimed profile for an email address its creator may not control.
-    /// @param emailId Keyed hash of the normalized address. The address itself never goes on-chain.
-    /// @dev Anyone may send this, so a relay can keep the creator's account out of the transaction.
+    /// @notice Opens an unclaimed profile for an email account its creator may not control.
+    /// @param emailId Keyed hash of the normalized email. The email itself never goes on-chain.
+    /// @dev Anyone may send this, so a relay can keep the creator's address out of the transaction.
     function openEmailProfile(bytes32 emailId, bytes calldata signature) external {
         if (_profiles[emailId].openedAt != 0) revert EmailProfileExists();
         _requireAttested(keccak256(abi.encode(EMAIL_PROFILE_TYPEHASH, emailId)), signature);
         _openEmailProfile(emailId);
     }
 
-    /// @notice Links an email profile to a hidden account, opening the profile if needed.
-    /// @dev The commitment is keccak256(emailId, keccak256(account, salt)). Anyone may send this. A new proof
-    ///      of control replaces the current link, so whoever controls the address can always end an old claim.
+    /// @notice Links an email profile to a hidden owner address, opening the profile if needed.
+    /// @dev The commitment is keccak256(emailId, keccak256(owner, salt)). Anyone may send this. A new proof
+    ///      of control replaces the current link, so whoever controls the email account can always end an old claim.
     function claimEmail(EmailClaim calldata claim, bytes calldata signature) external {
         if (block.timestamp > claim.expiresAt) revert AttestationExpired();
         if (claim.commitment == bytes32(0) || claim.proofType == EmailProofType.None) revert InvalidEmailClaim();
@@ -256,7 +256,7 @@ contract Opidex is EIP712 {
     }
 
     /// @notice Ends a link. The profile becomes unclaimed again and keeps its reviews.
-    /// @param ownerHash keccak256(account, salt). It proves ownership without showing the account, so a relay can send it.
+    /// @param ownerHash keccak256(owner, salt). It proves ownership without showing the address, so a relay can send it.
     function releaseEmail(bytes32 emailId, bytes32 ownerHash) external {
         EmailLink storage link = _activeLink(emailId);
         if (_commitment(emailId, ownerHash) != link.commitment) revert WrongEmailOwner();
@@ -266,7 +266,7 @@ contract Opidex is EIP712 {
         emit EmailReleased(emailId, claimNumber);
     }
 
-    /// @notice Shows that the caller's account owns this email profile, until the link ends. The event stays public forever.
+    /// @notice Shows that the calling address owns this email profile, until the link ends. The event stays public forever.
     function publishEmailLink(bytes32 emailId, bytes32 salt) external {
         if (bytes(handleOf[msg.sender]).length == 0) revert NotRegistered();
         EmailLink storage link = _activeLink(emailId);

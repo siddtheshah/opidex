@@ -16,15 +16,15 @@ These need a human answer. Tasks that depend on one name it.
 
 ## Localnet proof of concept
 
-**Checkpoint:** a registered account submits a review to an entity profile using a transaction ID and mocked transaction data. Verify with `npm run localnet:verify`.
+**Checkpoint:** a registered profile submits a review to an entity profile using a transaction ID and mocked transaction data. Verify with `npm run localnet:verify`.
 
 - [x] [Completed: Claude-Bootstrap] Set up the workspace, agent protocol, `.code-skills` submodule, decision records and install guide.
-- [x] [Completed: Claude-Bootstrap] Write the Ethereum contract for accounts, unofficial profiles, attested payments and permanent reviews, with one review per payment.
+- [x] [Completed: Claude-Bootstrap] Write the Ethereum contract for registered and unofficial profiles, attested payments and permanent reviews, with one review per payment.
 - [x] [Completed: Claude-Bootstrap] Build the attestor with a mocked payment source, signed payment records and an Arweave relay.
 - [x] [Completed: Claude-Bootstrap] Run Ethereum, Arweave and the attestor locally with one command, and test the checkpoint end to end.
 - [x] [Completed: Claude-Bootstrap] Build a web app to register, browse profiles, submit a review and read it back with its hash checked.
 - [ ] Let the web app review a business that has no profile yet. Look up the business from the transaction ID and show its name before publishing. The client already opens the profile.
-- [ ] Add a developer console like comfi's `apps/testing` to create mocked transactions, switch accounts and simulate failures without editing fixtures.
+- [ ] Add a developer console like comfi's `apps/testing` to create mocked transactions, switch addresses and simulate failures without editing fixtures.
 - [ ] Resume a submission that failed after the Arweave upload. Reuse the stored text and keep the customer's draft.
 
 ## Repository
@@ -48,17 +48,17 @@ The biggest unknown is whether a Stripe receipt proves the merchant, amount and 
 
 ## Email links and review tickets
 
-An email address connects an Opidex account to its payments, without a trusted server. Follow the draft [ADR 0004](contracts/opidex/adrs/0004-linked-transaction-accounts.md). Clear its blockers before building the contract.
+An email account connects an Opidex profile to its payments, without a trusted server. Follow the draft [ADR 0004](contracts/opidex/adrs/0004-linked-transaction-accounts.md). Clear its blockers before building the contract.
 
-- [ ] Using the real receipt from the section above, check whether a resent copy can be told apart, and whether the signature covers the payment ID and a tagged recipient address.
+- [ ] Using the real receipt from the section above, check whether a resent copy can be told apart, and whether the signature covers the payment ID and a tagged recipient email.
 - [ ] Decide how a merchant's ticket and a receipt for the same payment count once, without letting a merchant use up its customer's ticket.
 - [ ] Prototype the email link proof in a browser. Measure proving time, and test whether providers sign messages that users send to themselves.
 - [ ] Build the registry of email signing keys, with several signers and a public delay. *Needs: Signing keys.*
-- [ ] Add email links to the contract, with expiry, renewal and unlinking from either side. Settle account recovery and the contract upgrade approach first.
-- [ ] Let customers claim tickets from receipts, following the tag in the address. Test missing, wrong and removed tags.
-- [ ] Let a cooperating merchant issue a ticket from its own account.
+- [ ] Add email links to the contract, with expiry, renewal and unlinking from either side. Settle profile recovery and the contract upgrade approach first.
+- [ ] Let customers claim tickets from receipts, following the tag in the email. Test missing, wrong and removed tags.
+- [ ] Let a cooperating merchant issue a ticket from its own address.
 - [ ] Add an optional relay that creates link proofs from incoming email.
-- [ ] Link on-chain wallets to an Opidex account with a signature from each.
+- [ ] Link on-chain addresses to an Opidex profile with a signature from each.
 - [ ] Show on each review which kind of proof it used.
 
 ## Transaction reports
@@ -76,7 +76,7 @@ Tickets, reviews and volume all start from one encrypted report of a payment. Fo
 Each side of a payment can review the other, even if the other has not joined. Follow the draft [ADR 0005](contracts/opidex/adrs/0005-symmetric-review-tickets.md). Clear its blockers before building the contract. *All need: Reviews of customers.*
 
 - [ ] Using a real Stripe payment, record what the receipt proves about the business, and which signed evidence the seller holds that names the customer and the same payment ID.
-- [ ] Prototype the shared-key email hash. Check that the operators never see the address and that the result can be verified inside the email proof.
+- [ ] Prototype the shared-key email hash. Check that the operators never see the email and that the result can be verified inside the email proof.
 - [ ] Prototype placeholders and sealed entries. Check that nobody can connect the two before the deadline, and that anyone can open an entry after it.
 - [ ] Send blank entries for unused placeholders. Measure the gas cost per payment.
 - [ ] Set the smallest weekly crowd that hides a review, and warn the user below it.
@@ -90,9 +90,9 @@ Each side of a payment can review the other, even if the other has not joined. F
 Businesses can publish totals, but a person's spending must never become traceable. Follow the draft [ADR 0006](contracts/opidex/adrs/0006-privacy-and-anonymity.md). Clear its blockers before building the contract.
 
 - [ ] Prototype private volume totals. Prove at least N payments and V volume from a quarter's pool of reports, and test that no payment counts twice. ADR 0006 assumes an ordinary computer can do this.
-- [ ] Prototype hidden links from an account to an email address or wallet, with one account per address.
+- [ ] Prototype hidden links from a profile to an email account or address, with one registered profile for each.
 - [ ] Choose the minimum payments, minimum customers and rounding for published totals. Test them against someone who knows some of the payments.
-- [ ] Limit opened reviews to the details ADR 0006 allows. Test that outsiders cannot recover the payment ID, exact amount, exact date, email address or author, including from volume totals.
+- [ ] Limit opened reviews to the details ADR 0006 allows. Test that outsiders cannot recover the payment ID, exact amount, exact date, email or author, including from volume totals.
 - [ ] Add author codes, and test that one author's reviews of different profiles cannot be connected.
 - [ ] Replace the handle in checkout tags with a different code for each seller.
 - [ ] Charge a burned fee for publishing volume, and leave out refunded payments. Work out what it costs to fake a given complaint rate. *Needs: Posting fees.*
@@ -100,15 +100,15 @@ Businesses can publish totals, but a person's spending must never become traceab
 
 ## Entity profiles and volume
 
-- [x] [Completed: Claude-Profiles] Let anyone create an unclaimed profile for an email address, and let whoever controls the address claim it. One account can claim several. Use mocked mailboxes on localnet, and record how this fits ADRs 0004 to 0007.
-- [ ] Replace the mocked mailbox with a real proof of control: a signed message that names the claim and comes from the untagged address.
-- [ ] Let an account claim wallets as well as emails, following [ADR 0008](contracts/opidex/adrs/0008-email-profiles.md).
-- [ ] Limit how fast anyone can look up addresses and create email profiles, without recording who asked.
-- [ ] Let a payment name an email address, so complaints can reach email profiles. *Needs: Reviews of customers.*
+- [x] [Completed: Claude-Profiles] Let anyone create an unclaimed profile for an email account, and let whoever controls the account claim it. One registered profile can claim several. Use mocked mailboxes on localnet, and record how this fits ADRs 0004 to 0007.
+- [ ] Replace the mocked mailbox with a real proof of control: a signed message that names the claim and comes from the untagged email.
+- [ ] Let a profile claim addresses as well as email accounts, following [ADR 0008](contracts/opidex/adrs/0008-email-profiles.md).
+- [ ] Limit how fast anyone can look up emails and create email profiles, without recording who asked.
+- [ ] Let a payment name an email account, so complaints can reach email profiles. *Needs: Reviews of customers.*
 - [ ] Let a business claim its profile by connecting Stripe with read-only access. Never charge for it.
 - [ ] Record total card-backed volume and transaction count for official profiles, by currency and period. Show how fresh the figures are.
 - [ ] Show the ratio of reviewed volume to total volume on official profiles. Keep "volume undisclosed" on unofficial ones.
-- [ ] Link the profiles of a business that opens a new Stripe account, with public evidence and a way to dispute the link.
+- [ ] Link the profiles of a business that starts again with a new Stripe merchant ID, with public evidence and a way to dispute the link.
 - [ ] Resolve one business that appears under several payment sources or names.
 
 ## Ranking and discovery
@@ -118,11 +118,11 @@ Businesses can publish totals, but a person's spending must never become traceab
 - [ ] Build an indexer that rebuilds all profiles, reviews and rankings from chain data alone, so anyone can check or host them.
 - [ ] Add search, categories and sorting for the launch niche. *Needs: Launch niche.*
 
-## Accounts and wallets
+## Registered profiles and wallets
 
-- [ ] Support browser wallets such as MetaMask. Check the network and handle rejected requests and account changes.
+- [ ] Support browser wallets such as MetaMask. Check the network and handle rejected requests and address changes.
 - [ ] Add sign-up for people without crypto, using a passkey or embedded wallet and sponsored gas. Limit sponsorship to verified payments.
-- [ ] Decide on account recovery and whether a reviewer can use a fresh address per review.
+- [ ] Decide on profile recovery and whether a reviewer can use a fresh address per review.
 - [ ] Tell reviewers before publishing that the other party will probably recognize them. Hiding the author from that party is not a goal.
 
 ## Review content
@@ -140,7 +140,7 @@ The current contract cannot be upgraded, so any fix or lost attestor key means a
 
 - [ ] Choose an upgrade approach and record it in an ADR that updates [ADR 0001](contracts/opidex/adrs/0001-ethereum-and-arweave.md). Compare versioned deployments behind a registry, a timelocked proxy, and upgrades that need several independent signers.
 - [ ] Guarantee that no upgrade can edit, delete or hide an existing review, or let a used payment be reviewed again. Test each guarantee against an upgraded contract.
-- [ ] Carry accounts, profiles, used payments and reviews across versions, and let the client and indexer read all versions as one history.
+- [ ] Carry profiles, used payments and reviews across versions, and let the client and indexer read all versions as one history.
 - [ ] Rehearse an upgrade and an attestor key replacement on localnet, with public notice before either takes effect.
 
 ## Moderation and legal

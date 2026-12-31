@@ -13,8 +13,8 @@ For a business, that is a sales figure. For an ordinary person, it is a spending
 Leaving out names is not enough. These would also expose a person's spending:
 
 - one handle shown on all their reviews
-- a public link from their account to an email address or wallet
-- a transaction from their account for every payment
+- a public link from their profile to an email account or address
+- a transaction from their address for every payment
 - a total that changes by the amount of one payment
 - reviews that several businesses wrote about them
 
@@ -66,12 +66,12 @@ Hiding customers also hides a business that pays itself, so fake volume is made 
 
 The rate must make fake volume cost more than it is worth, but stay low enough that honest businesses still report. Card payments already carry a processing fee, while on-chain payments to oneself cost almost nothing. The two may need different rates.
 
-### Accounts and links
+### Profiles and links
 
-- Links from a person's account to an email address or wallet are stored in a hidden form. The owner can prove a link without showing it to others.
+- Links from a person's profile to an email account or address are stored in a hidden form. The owner can prove a link without showing it to others.
 - A business can make its link public to run an official profile.
 - The checkout tag in ADR 0004 becomes a different code for each seller, not the handle. Sellers cannot compare codes to follow a customer.
-- Transaction reports, sealed entries and volume proofs go through a relay in weekly batches. A person's account never sends a transaction for each payment.
+- Transaction reports, sealed entries and volume proofs go through a relay in weekly batches. A person's address never sends a transaction for each payment.
 
 ### What an opened review shows
 
@@ -81,14 +81,14 @@ The rate must make fake volume cost more than it is worth, but stay low enough t
 | Currency and rounded amount | Yes | No |
 | Author's handle | Only if the author chooses | Never |
 
-- **Never public**: email addresses, the payment ID or a hash that others could match to it, the exact amount and date, and any statement that two reviews share a payment.
+- **Never public**: emails, the payment ID or a hash that others could match to it, the exact amount and date, and any statement that two reviews share a payment.
 - Reviews of payers leave out the author and amount because they would show where that person shops and what they spent.
 - Each review carries an **author code** that is the same only for reviews by one author of one profile. Readers can see that ten complaints came from one customer, but cannot follow that customer to another business.
 - The proof shows that the rounded amount and week are correct. Reviewed volume adds up rounded amounts, because exact totals would reveal each exact amount.
 
 ### On-chain payments
 
-These are already public, and Opidex cannot hide them. It must not make them easier to trace: linking a wallet stays hidden, and the app warns that a review may be matched to a public payment by its week and amount.
+These are already public, and Opidex cannot hide them. It must not make them easier to trace: linking an address stays hidden, and the app warns that a review may be matched to a public payment by its week and amount.
 
 ## Alternatives
 
@@ -109,14 +109,14 @@ These are already public, and Opidex cannot hide them. It must not make them eas
 - **Small businesses**: they may never reach the minimum, and their profile will say "volume undisclosed".
 - **Known payments**: someone who already knows most of a business's payments can subtract them from its total.
 - **The text**: an author can reveal themselves or the other party in what they write.
-- **Lookup**: anyone who knows a person's email address can find reviews of them, under ADR 0005.
+- **Lookup**: anyone who knows a person's email can find reviews of them, under ADR 0005.
 - **Network traces**: relays, blockchain gateways and the operators in ADR 0005 can see when a device connects.
 - **Permanence**: hidden records stay public forever. A future break in the cryptography or a leaked key could expose them.
 - **Lost device**: payment proofs kept only on a device are lost with it. A backup must be encrypted by the user.
 
 ## Blockers
 
-1. **Hidden links**: a ticket must be usable without showing which account or address it belongs to, while a claimed address still has only one account.
+1. **Hidden links**: a ticket must be usable without showing which profile, email account or address it belongs to, while a claimed email account or address still has only one profile.
 2. **Seller evidence**: totals need signed proof of each payment, or of the processor's own total. ADR 0005 has the same gap.
 
 ## Open questions

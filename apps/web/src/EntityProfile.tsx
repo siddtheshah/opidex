@@ -1,6 +1,6 @@
 import { ProofType, REVIEW_LIMITS, type EntitySummary, type OpidexClient, type PublishedReview } from '@opidex/protocol'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import type { Account } from './App.tsx'
+import type { Wallet } from './App.tsx'
 import { complaints, describeError, formatAmount, formatDate } from './format.ts'
 
 const PROOF_LABELS: Record<ProofType, string> = {
@@ -12,14 +12,14 @@ const PROOF_LABELS: Record<ProofType, string> = {
 interface Props {
   client: OpidexClient
   entity: EntitySummary
-  account: Account
+  wallet: Wallet
   onBack(): void
   onChanged(): Promise<void>
   busy: boolean
   setBusy(busy: boolean): void
 }
 
-export function EntityProfile({ client, entity, account, onBack, onChanged, busy, setBusy }: Props) {
+export function EntityProfile({ client, entity, wallet, onBack, onChanged, busy, setBusy }: Props) {
   const [reviews, setReviews] = useState<PublishedReview[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
 
@@ -49,7 +49,7 @@ export function EntityProfile({ client, entity, account, onBack, onChanged, busy
       <ReviewForm
         client={client}
         entity={entity}
-        account={account}
+        wallet={wallet}
         busy={busy}
         setBusy={setBusy}
         onPublished={() => Promise.all([load(), onChanged()])}
@@ -86,24 +86,24 @@ export function EntityProfile({ client, entity, account, onBack, onChanged, busy
   )
 }
 
-interface FormProps extends Pick<Props, 'client' | 'entity' | 'account' | 'busy' | 'setBusy'> {
+interface FormProps extends Pick<Props, 'client' | 'entity' | 'wallet' | 'busy' | 'setBusy'> {
   onPublished(): Promise<unknown>
 }
 
-function ReviewForm({ client, entity, account, busy, setBusy, onPublished }: FormProps) {
+function ReviewForm({ client, entity, wallet, busy, setBusy, onPublished }: FormProps) {
   const [transactionId, setTransactionId] = useState('')
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')
   const [result, setResult] = useState<{ error: boolean; message: string } | null>(null)
 
-  if (!account.handle) return <p className="card">Register an account above to submit a complaint.</p>
+  if (!wallet.handle) return <p className="card">Register a profile above to submit a complaint.</p>
 
   async function submit(event: FormEvent) {
     event.preventDefault()
     setBusy(true)
     setResult(null)
     try {
-      await client.submitReview({ account: account.address, entityId: entity.id, transactionId, title, body })
+      await client.submitReview({ address: wallet.address, entityId: entity.id, transactionId, title, body })
       setTransactionId('')
       setTitle('')
       setBody('')

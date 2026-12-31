@@ -5,30 +5,30 @@ test('create an unclaimed email profile, then claim two emails and make one publ
   await page.getByLabel('Localnet wallet').selectOption('2')
   const profile = page.getByRole('article', { name: 'Profile found' })
   const find = async (email: string) => {
-    await page.getByLabel('Email address').fill(email)
+    await page.getByLabel('Email account').fill(email)
     await page.getByRole('button', { name: 'Find profile' }).click()
     await expect(profile).toContainText(email)
   }
 
   await find('alex@example.com')
   await expect(profile).toContainText('No profile yet')
-  await expect(profile).toContainText('Register an account above to claim this email')
+  await expect(profile).toContainText('Register a profile above to claim this email account')
   await page.getByRole('button', { name: 'Create unclaimed profile' }).click()
   await expect(profile).toContainText('Unclaimed · 0 complaints')
 
   await page.getByLabel('Choose a handle').fill('alex_r')
-  await page.getByRole('button', { name: 'Register account' }).click()
+  await page.getByRole('button', { name: 'Register profile' }).click()
   await expect(page.getByText('Signed in as @alex_r')).toBeVisible()
 
   const claim = async (code: string) => {
     await page.getByLabel('the mocked mailbox code').fill(code)
-    await page.getByRole('button', { name: 'Claim email' }).click()
+    await page.getByRole('button', { name: 'Claim email account' }).click()
   }
   await claim('guess')
-  await expect(page.getByRole('alert')).toHaveText('This does not prove that you control the email address')
+  await expect(page.getByRole('alert')).toHaveText('This does not prove that you control the email account')
   await claim('mock-alex')
   await expect(profile).toContainText('Claimed, owner hidden (mocked mailbox)')
-  await expect(profile).toContainText('You hold this email')
+  await expect(profile).toContainText('Your profile holds this email account')
 
   await find('alex@work.example')
   await claim('mock-alex-work')
@@ -46,16 +46,16 @@ test('create an unclaimed email profile, then claim two emails and make one publ
   // Breaking only the refresh after a release must not report the release as failed.
   await page.route('**/api/v1/emails/lookup', (route) => route.abort())
   await mine.nth(1).getByRole('button', { name: 'Release' }).click()
-  await expect(page.getByRole('alert')).toContainText('Email released. Its profile is unclaimed again. This page could not update')
+  await expect(page.getByRole('alert')).toContainText('Email account released. Its profile is unclaimed again. This page could not update')
   await page.unroute('**/api/v1/emails/lookup')
   await find('alex@work.example')
   await claim('mock-alex-work')
   await expect(mine).toHaveCount(2)
 
-  // A reload forgets the typed addresses, but the wallet still finds both emails.
+  // A reload forgets the typed emails, but the wallet still finds both emails.
   await page.reload()
   await page.getByLabel('Localnet wallet').selectOption('2')
-  await page.getByRole('button', { name: 'Show the emails I claimed' }).click()
+  await page.getByRole('button', { name: 'Show the ones I claimed' }).click()
   await expect(mine).toHaveCount(2)
   await expect(page.getByText('alex@example.com', { exact: true })).toHaveCount(0)
 

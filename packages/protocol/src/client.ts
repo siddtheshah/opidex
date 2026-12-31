@@ -64,7 +64,7 @@ export interface PublishedReview {
   documentError: string | null
 }
 
-/** A profile that belongs to an email address. Only a keyed hash of the address is public. */
+/** A profile that belongs to an email account. Only a keyed hash of the email is public. */
 export interface EmailProfile {
   id: Hex
   reviewCount: number
@@ -78,12 +78,12 @@ export interface EmailProfileClaim {
   commitment: Hex
   expiresAt: number
   proofType: EmailProofType
-  /** The account behind the claim, if it chose to be public. */
+  /** The profile behind the claim, if its owner chose to be public. */
   publicOwner: { address: Address; handle: string } | null
 }
 
 export interface SubmitReviewInput {
-  account: Address
+  address: Address
   entityId: Hex
   transactionId: string
   title: string
@@ -95,7 +95,7 @@ const CONTENT_TIMEOUT_MS = 10_000
 const ATTESTOR_TIMEOUT_MS = 30_000
 
 /**
- * Reads and writes Opidex. Writes go through accounts that the RPC node itself unlocks,
+ * Reads and writes Opidex. Writes go through addresses that the RPC node itself unlocks,
  * which only a local development chain offers. Injected wallets are tracked in TASKLIST.md.
  */
 export class OpidexClient {
@@ -120,22 +120,22 @@ export class OpidexClient {
     return { address: this.deployment.contract, abi: opidexAbi } as const
   }
 
-  localAccounts(): Promise<readonly Address[]> {
+  localAddresses(): Promise<readonly Address[]> {
     return createWalletClient({ transport: http(this.deployment.rpcUrl) }).getAddresses()
   }
 
-  /** Returns null when the address has not registered. */
-  async handleOf(account: Address): Promise<string | null> {
-    const handle = await this.#public.readContract({ ...this.#contract, functionName: 'handleOf', args: [account] })
+  /** Returns null when the address has no registered profile. */
+  async handleOf(address: Address): Promise<string | null> {
+    const handle = await this.#public.readContract({ ...this.#contract, functionName: 'handleOf', args: [address] })
     return handle || null
   }
 
-  async registerAccount(account: Address, handle: string): Promise<void> {
-    await this.#send(account, () =>
+  async registerProfile(address: Address, handle: string): Promise<void> {
+    await this.#send(address, () =>
       this.#public.simulateContract({
         ...this.#contract,
-        account,
-        functionName: 'registerAccount',
+        account: address,
+        functionName: 'registerProfile',
         args: [handle],
       }),
     )
@@ -161,12 +161,12 @@ export class OpidexClient {
   }
 
   /** Opens an unofficial profile for a merchant that the attestor recognizes. */
-  async openEntity(account: Address, entityId: Hex): Promise<void> {
+  async openEntity(address: Address, entityId: Hex): Promise<void> {
     const entity = await this.#post<AttestedEntity>('/v1/entities/attest', { entityId })
-    await this.#send(account, () =>
+    await this.#send(address, () =>
       this.#public.simulateContract({
         ...this.#contract,
-        account,
+        account: address,
         functionName: 'openEntity',
         args: [entity.entityId, entity.name, entity.signature],
       }),
@@ -211,13 +211,13 @@ export class OpidexClient {
    * An unopened entity gets its profile first.
    */
   async submitReview(input: SubmitReviewInput): Promise<{ arweaveTxId: string }> {
-    const { account, entityId } = input
-    if (!(await this.handleOf(account))) throw new Error('Register an account before submitting a review')
+    const { address, entityId } = input
+    if (!(await this.handleOf(address))) throw new Error('Register a profile before submitting a review')
 
     const attested = await this.#post<AttestedPayment>('/v1/payments/attest', {
       transactionId: input.transactionId,
       entityId,
-      reviewer: account,
+      reviewer: address,
     })
     const payment = paymentFromJson(attested.payment)
     const used = await this.#public.readContract({
@@ -228,7 +228,7 @@ export class OpidexClient {
     if (used) throw new Error('This transaction already has a review')
     if (!(await this.getEntity(entityId))) {
       try {
-        await this.openEntity(account, entityId)
+        await this.openEntity(address, entityId)
       } catch (error) {
         // Another reviewer may have opened the same profile first, which is just as good.
         if (!(await this.getEntity(entityId))) throw error
@@ -248,10 +248,10 @@ export class OpidexClient {
       throw new Error('The text stored on Arweave does not match the submitted review')
     }
 
-    await this.#send(account, () =>
+    await this.#send(address, () =>
       this.#public.simulateContract({
         ...this.#contract,
-        account,
+        account: address,
         functionName: 'submitReview',
         args: [payment, attested.signature, arweaveIdToHex(arweaveTxId), contentHash],
       }),
@@ -260,8 +260,8 @@ export class OpidexClient {
   }
 
   /**
-   * Finds the profile ID for an email address. Only the attestor can compute it, because it holds the hash key.
-   * The address is sent to the attestor and nowhere else.
+   * Finds the profile ID for an email account. Only the attestor can compute it, because it holds the hash key.
+   * The email is sent to the attestor and nowhere else.
    */
   async lookUpEmail(email: string): Promise<{ emailId: Hex; profile: EmailProfile | null }> {
     const { emailId } = await this.#post<{ emailId: Hex }>('/v1/emails/lookup', { email })
@@ -300,53 +300,54 @@ export class OpidexClient {
   }
 
   /**
-   * Links an email address to an account, which can hold several. The link is hidden: the relay sends it, and
-   * neither the chain nor the attestor sees the account. It replaces any earlier claim on the address.
+   * Links an email account to the registered profile of an address. One profile can hold several. The link is
+   * hidden: the relay sends it, and neither the chain nor the attestor sees the address. It replaces any earlier
+   * claim on the email account.
    */
-  async claimEmail(account: Address, email: string, evidence: string): Promise<EmailProfile> {
-    if (!(await this.handleOf(account))) throw new Error('Register an account before claiming an email')
+  async claimEmail(address: Address, email: string, evidence: string): Promise<EmailProfile> {
+    if (!(await this.handleOf(address))) throw new Error('Register a profile before claiming an email account')
     const { emailId, profile } = await this.lookUpEmail(email)
     const claimNumber = (profile?.claimCount ?? 0n) + 1n
-    const commitment = emailCommitment(emailId, await this.#ownerHash(account, emailId, claimNumber))
+    const commitment = emailCommitment(emailId, await this.#ownerHash(address, emailId, claimNumber))
     await this.#post('/v1/emails/claim', { email, evidence, commitment, claimNumber: claimNumber.toString() })
     const claimed = await this.getEmailProfile(emailId)
     if (claimed?.claim?.commitment !== commitment) throw new Error('The relay did not record this claim')
     return claimed
   }
 
-  /** Finds an account's claimed emails by recomputing each hidden link, so nothing has to be stored on the device. */
-  async listClaimedEmails(account: Address): Promise<EmailProfile[]> {
+  /** Finds the emails that an address has claimed by recomputing each hidden link, so nothing has to be stored on the device. */
+  async listClaimedEmails(address: Address): Promise<EmailProfile[]> {
     const claimed: EmailProfile[] = []
     for (const profile of await this.listEmailProfiles()) {
       if (!profile.claim) continue
-      const ownerHash = await this.#ownerHash(account, profile.id, profile.claimCount)
+      const ownerHash = await this.#ownerHash(address, profile.id, profile.claimCount)
       if (emailCommitment(profile.id, ownerHash) === profile.claim.commitment) claimed.push(profile)
     }
     return claimed
   }
 
-  /** Lists the email profiles that an account has chosen to show under its handle. */
+  /** Lists the email profiles that an address has chosen to show under its handle. */
   async listPublicEmails(owner: Address): Promise<EmailProfile[]> {
     return (await this.listEmailProfiles()).filter(({ claim }) => claim?.publicOwner?.address === owner)
   }
 
-  /** Ends the account's claim. The profile and its reviews stay, and it can be claimed again. */
-  async releaseEmail(account: Address, emailId: Hex): Promise<void> {
+  /** Ends the claim held by an address. The email profile and its reviews stay, and it can be claimed again. */
+  async releaseEmail(address: Address, emailId: Hex): Promise<void> {
     const { claimCount } = await this.#requireEmailProfile(emailId)
-    const ownerHash = await this.#ownerHash(account, emailId, claimCount)
+    const ownerHash = await this.#ownerHash(address, emailId, claimCount)
     await this.#post('/v1/emails/release', { emailId, ownerHash })
     const released = await this.#requireEmailProfile(emailId)
     if (released.claimCount === claimCount && released.claim) throw new Error('The relay did not release this email')
   }
 
-  /** Shows publicly that the account owns this email profile. The record of it is permanent. */
-  async publishEmailLink(account: Address, emailId: Hex): Promise<void> {
+  /** Shows publicly that the address owns this email profile. The record of it is permanent. */
+  async publishEmailLink(address: Address, emailId: Hex): Promise<void> {
     const { claimCount } = await this.#requireEmailProfile(emailId)
-    const salt = emailLinkSalt(await this.#linkSecret(account), emailId, claimCount)
-    await this.#send(account, () =>
+    const salt = emailLinkSalt(await this.#linkSecret(address), emailId, claimCount)
+    await this.#send(address, () =>
       this.#public.simulateContract({
         ...this.#contract,
-        account,
+        account: address,
         functionName: 'publishEmailLink',
         args: [emailId, salt],
       }),
@@ -359,21 +360,21 @@ export class OpidexClient {
     return profile
   }
 
-  async #ownerHash(account: Address, emailId: Hex, claimNumber: bigint): Promise<Hex> {
-    return emailOwnerHash(account, emailLinkSalt(await this.#linkSecret(account), emailId, claimNumber))
+  async #ownerHash(address: Address, emailId: Hex, claimNumber: bigint): Promise<Hex> {
+    return emailOwnerHash(address, emailLinkSalt(await this.#linkSecret(address), emailId, claimNumber))
   }
 
   /** Derived from a wallet signature, so the same wallet recovers its hidden links on any device. */
-  #linkSecret(account: Address): Promise<Hex> {
-    const known = this.#linkSecrets.get(account)
+  #linkSecret(address: Address): Promise<Hex> {
+    const known = this.#linkSecrets.get(address)
     if (known) return known
     const { chainId, contract } = this.deployment
-    const secret = createWalletClient({ account, transport: http(this.deployment.rpcUrl) })
+    const secret = createWalletClient({ account: address, transport: http(this.deployment.rpcUrl) })
       .signMessage({ message: emailLinkSecretMessage(chainId, contract) })
       .then((signature) => keccak256(signature))
-    this.#linkSecrets.set(account, secret)
+    this.#linkSecrets.set(address, secret)
     // A rejected signature request must not block the next attempt.
-    secret.catch(() => this.#linkSecrets.delete(account))
+    secret.catch(() => this.#linkSecrets.delete(address))
     return secret
   }
 
@@ -404,9 +405,9 @@ export class OpidexClient {
     }
   }
 
-  async #send(account: Address, simulate: () => Promise<{ request: unknown }>): Promise<void> {
+  async #send(address: Address, simulate: () => Promise<{ request: unknown }>): Promise<void> {
     const { request } = await simulate()
-    const wallet = createWalletClient({ account, transport: http(this.deployment.rpcUrl) })
+    const wallet = createWalletClient({ account: address, transport: http(this.deployment.rpcUrl) })
     const hash = await wallet.writeContract({ ...(request as WriteContractParameters), chain: null })
     const receipt = await this.#public.waitForTransactionReceipt({ hash })
     if (receipt.status === 'success') return

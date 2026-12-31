@@ -1,7 +1,7 @@
 import { EmailProofType, type EmailProfile, type OpidexClient } from '@opidex/protocol'
 import { useState, type FormEvent } from 'react'
 import type { Hex } from 'viem'
-import type { Account } from './App.tsx'
+import type { Wallet } from './App.tsx'
 import { complaints, describeError, formatDate } from './format.ts'
 
 const PROOF_LABELS: Record<EmailProofType, string> = {
@@ -11,7 +11,7 @@ const PROOF_LABELS: Record<EmailProofType, string> = {
 
 interface Props {
   client: OpidexClient
-  account: Account
+  wallet: Wallet
   busy: boolean
   setBusy(busy: boolean): void
 }
@@ -23,13 +23,13 @@ interface Found {
   ownerProfiles: EmailProfile[]
 }
 
-/** Finds, creates and claims profiles that belong to an email address. */
-export function EmailProfiles({ client, account, busy, setBusy }: Props) {
+/** Finds, creates and claims profiles that belong to an email account. */
+export function EmailProfiles({ client, wallet, busy, setBusy }: Props) {
   const [email, setEmail] = useState('')
   const [evidence, setEvidence] = useState('')
   const [found, setFound] = useState<Found | null>(null)
   const [mine, setMine] = useState<EmailProfile[] | null>(null)
-  // Addresses are not public, so only ones typed on this page can be shown beside their profile.
+  // Emails are not public, so only ones typed on this page can be shown beside their profile.
   const [names, setNames] = useState<ReadonlyMap<Hex, string>>(new Map())
   const [confirming, setConfirming] = useState<Hex | null>(null)
   const [result, setResult] = useState<{ error: boolean; message: string } | null>(null)
@@ -54,16 +54,16 @@ export function EmailProfiles({ client, account, busy, setBusy }: Props) {
     }
   }
 
-  async function show(address: string) {
-    const { emailId, profile } = await client.lookUpEmail(address)
+  async function show(target: string) {
+    const { emailId, profile } = await client.lookUpEmail(target)
     const owner = profile?.claim?.publicOwner
     const ownerProfiles = owner ? await client.listPublicEmails(owner.address) : []
-    setNames((known) => new Map(known).set(emailId, address))
-    setFound({ email: address, profile, ownerProfiles })
+    setNames((known) => new Map(known).set(emailId, target))
+    setFound({ email: target, profile, ownerProfiles })
   }
 
   async function reload() {
-    setMine(await client.listClaimedEmails(account.address))
+    setMine(await client.listClaimedEmails(wallet.address))
     if (found) await show(found.email)
   }
 
@@ -74,32 +74,32 @@ export function EmailProfiles({ client, account, busy, setBusy }: Props) {
     void run(() => show(email.trim()))
   }
 
-  const create = (address: string) =>
+  const create = (target: string) =>
     run(
-      async () => void (await client.createEmailProfile(address)),
+      async () => void (await client.createEmailProfile(target)),
       'Unclaimed profile created.',
-      () => show(address),
+      () => show(target),
     )
 
-  const claim = (event: FormEvent, address: string) => {
+  const claim = (event: FormEvent, target: string) => {
     event.preventDefault()
     void run(
       async () => {
-        await client.claimEmail(account.address, address, evidence)
+        await client.claimEmail(wallet.address, target, evidence)
         setEvidence('')
       },
-      'This email belongs to your account for the next year. Your handle is not shown on it.',
+      'Your profile holds this email account for the next year. Your handle is not shown on it.',
       reload,
     )
   }
 
   const release = (id: Hex) =>
-    run(() => client.releaseEmail(account.address, id), 'Email released. Its profile is unclaimed again.', reload)
+    run(() => client.releaseEmail(wallet.address, id), 'Email account released. Its profile is unclaimed again.', reload)
 
   const publish = (id: Hex) =>
     run(
       async () => {
-        await client.publishEmailLink(account.address, id)
+        await client.publishEmailLink(wallet.address, id)
         setConfirming(null)
       },
       'Your handle is now shown on this profile.',
@@ -112,11 +112,11 @@ export function EmailProfiles({ client, account, busy, setBusy }: Props) {
     <section aria-label="Email profiles">
       <h2>Email profiles</h2>
       <p className="muted">
-        Look up any email address. Anyone can create its profile, and whoever controls the mailbox can claim it.
+        Look up any email account. Anyone can create its profile, and whoever controls the mailbox can claim it.
       </p>
       <form className="row" onSubmit={lookUp}>
         <label>
-          Email address
+          Email account
           <input
             type="email"
             value={email}
@@ -147,7 +147,7 @@ export function EmailProfiles({ client, account, busy, setBusy }: Props) {
             <>
               <p>No profile yet.</p>
               <p className="muted">
-                A profile is permanent. It never shows the email address, but anyone who knows the address can find it.
+                A profile is permanent. It never shows the email, but anyone who knows the email can find it.
               </p>
               <button className="primary" disabled={busy} onClick={() => void create(found.email)}>
                 Create unclaimed profile
@@ -162,11 +162,11 @@ export function EmailProfiles({ client, account, busy, setBusy }: Props) {
           )}
           {isMine && (
             <p className="muted">
-              You hold this email.
+              Your profile holds this email account.
               {found.profile?.claim?.publicOwner && ' Renewing hides your handle until you make it public again.'}
             </p>
           )}
-          {account.handle ? (
+          {wallet.handle ? (
             <form className="claim row" onSubmit={(event) => claim(event, found.email)}>
               <label>
                 {isMine ? 'To renew for a year, enter' : 'Is this yours? Enter'} the mocked mailbox code
@@ -180,24 +180,24 @@ export function EmailProfiles({ client, account, busy, setBusy }: Props) {
                 />
               </label>
               <button className="primary" disabled={busy}>
-                {isMine ? 'Renew claim' : 'Claim email'}
+                {isMine ? 'Renew claim' : 'Claim email account'}
               </button>
             </form>
           ) : (
-            <p className="muted">Register an account above to claim this email.</p>
+            <p className="muted">Register a profile above to claim this email account.</p>
           )}
         </article>
       )}
 
-      {account.handle && (
+      {wallet.handle && (
         <>
-          <h3>Your emails</h3>
+          <h3>Your email accounts</h3>
           {!mine && (
             <button className="link" disabled={busy} onClick={() => void run(reload)}>
-              Show the emails I claimed
+              Show the ones I claimed
             </button>
           )}
-          {mine?.length === 0 && <p className="muted">You have not claimed any emails.</p>}
+          {mine?.length === 0 && <p className="muted">You have not claimed any email accounts.</p>}
           {mine?.map((profile) => (
             <article className="card" key={profile.id} aria-label="Claimed email">
               <strong>{names.get(profile.id) ?? `Email profile ${profile.id.slice(2, 10)}`}</strong>
@@ -208,7 +208,7 @@ export function EmailProfiles({ client, account, busy, setBusy }: Props) {
               {confirming === profile.id ? (
                 <>
                   <p>
-                    Everyone will see that @{account.handle} holds this email profile. The record of it can never be
+                    Everyone will see that @{wallet.handle} holds this email profile. The record of it can never be
                     removed.
                   </p>
                   <div className="actions">
