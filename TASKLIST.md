@@ -104,7 +104,7 @@ Businesses can publish totals, but a person's spending must never become traceab
 - [x] [Completed: Claude-Profiles] Let a complaint name its payee by email, and create the unclaimed profile if there is none. Whoever claims the profile takes over its reviews.
 - [x] [Completed: Claude-Profiles] Run `competitive-review` on email profiles and one-sided reviews, and fix all nine findings.
 - [x] [Completed: Claude-Profiles] Replace the mocked mailbox with a real proof of control: a signed message that names the claim and comes from the untagged email. The contract checks a zero-knowledge proof of it, on localnet. See [ADR 0009](contracts/opidex/adrs/0009-email-proofs.md).
-- [ ] Try email proofs with real mail providers: load their DKIM keys, check the header length and the order of fields, and test messages that users send to themselves.
+- [ ] Try email proofs with real mail providers: load their DKIM keys, check the header length, the sender formats and that they sign with relaxed headers, and test messages that users send to themselves.
 - [ ] Get an independent audit of the email proof circuit, and drop the patch to noir-bignum once a release supports Noir 1.x.
 - [ ] Let a profile claim addresses as well as email accounts, following [ADR 0008](contracts/opidex/adrs/0008-email-profiles.md).
 - [ ] Limit how fast anyone can look up emails and create email profiles, without recording who asked.

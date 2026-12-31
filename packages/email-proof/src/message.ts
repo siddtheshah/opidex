@@ -34,7 +34,8 @@ export function parseSignedMessage(raw: string): SignedMessage {
       reasons.push((error as Error).message)
     }
   }
-  throw new Error(reasons[0] ?? 'This message has no signature from its mail provider. Send it to another mailbox and use the copy that arrives there')
+  // The sender's own provider signs first, so its signature is the lowest one.
+  throw new Error(reasons.at(-1) ?? 'This message has no signature from its mail provider. Send it to another mailbox and use the copy that arrives there')
 }
 
 interface Field {
@@ -49,7 +50,7 @@ function readSignature(fields: readonly Field[], signatureField: Field): SignedM
       return [name.trim(), value.join('=').replace(/\s/g, '')] as const
     }),
   )
-  const signer = tags.get('d')?.toLowerCase()
+  const signer = tags.get('d')?.toLowerCase() ?? ''
   if (tags.get('a') !== 'rsa-sha256') throw new Error('This message uses a kind of signature that is not supported yet')
   if (tags.get('c')?.split('/')[0] !== 'relaxed') throw new Error('This message uses a header format that is not supported yet')
 
@@ -74,7 +75,7 @@ function readSignature(fields: readonly Field[], signatureField: Field): SignedM
     throw new Error('This message does not have exactly one sender')
   }
   const domain = email.toLowerCase().split('@').at(-1)!
-  if (domain !== signer && !domain.endsWith(`.${signer}`)) {
+  if (!`.${domain}`.endsWith(`.${signer}`) && !`.${signer}`.endsWith(`.${domain}`)) {
     throw new Error("The signature on this message is not from the sender's mail provider")
   }
   const subject = findField(header, 'subject:')

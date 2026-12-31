@@ -72,7 +72,7 @@ The registry is a Merkle tree with a leaf for each pair of sender domain and key
 
 - **Attestor**: it could bind someone's profile ID to an email account of its own and claim that profile. The real owner can claim it back. Removing this needs ADR 0005's shared key.
 - **Mail provider**: it can sign a message for any of its accounts, and so claim their profiles. This also applies to whoever steals its key.
-- **Trusting the From field**: some providers let one customer send as another. A key may be registered only for domains whose provider prevents that.
+- **Trusting the From field**: some providers let one customer send as another. A key may be registered only for domains whose provider prevents that, allows one From field and signs with relaxed headers. The circuit refuses several senders, but cannot see a second From field that is written differently, which relaxed headers rule out.
 - **Tricking the owner**: someone can ask an owner to send a message with their code. The subject says that it is a claim, and the owner can take the profile back.
 - **Services that repeat a subject**: a mailing list, contact form or auto-reply that sends a stranger's subject unchanged from its own email account can be made to claim that account's profile. The owner can take it back.
 - **Tagged messages**: a message from `alex+shop@example.com` cannot claim `alex@example.com`, because some providers give tagged emails to other people.
