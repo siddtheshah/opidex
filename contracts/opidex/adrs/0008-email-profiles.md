@@ -57,7 +57,7 @@ Anyone can ask for a profile for any valid email. The attestor signs the ID, so 
 ### Claiming
 
 1. The app makes a **commitment**: a hash of the email ID, the claimant's address, a salt and a release key.
-2. The user proves control of the mailbox with a signed email that names the commitment and the claim number, as [ADR 0009](0009-email-proofs.md) describes. The attestor never sees the address or the email. (In the first version the attestor checked the mailbox and signed the claim.)
+2. The user proves control of the mailbox with a signed email that names the commitment and the claim number, as [ADR 0009](0009-email-proofs.md) describes. The attestor never sees the address or the message. (In the first version the attestor checked the mailbox and signed the claim.)
 3. The contract stores the commitment. It shows that the email is claimed, but not by whom.
 
 - **Several email accounts**: a registered profile repeats this for each one. Outsiders cannot tell that two claims share an owner.

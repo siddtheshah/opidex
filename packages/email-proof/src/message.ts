@@ -25,6 +25,7 @@ export function parseSignedMessage(raw: string): SignedMessage {
     return { name: line.slice(0, colon).trim().toLowerCase(), value: line.slice(colon + 1) }
   })
 
+  // Forwarding services add signatures of their own, so any of several can be the right one.
   const reasons: string[] = []
   for (const field of fields.filter(({ name }) => name === 'dkim-signature')) {
     try {
@@ -48,6 +49,7 @@ function readSignature(fields: readonly Field[], signatureField: Field): SignedM
       return [name.trim(), value.join('=').replace(/\s/g, '')] as const
     }),
   )
+  const signer = tags.get('d')?.toLowerCase()
   if (tags.get('a') !== 'rsa-sha256') throw new Error('This message uses a kind of signature that is not supported yet')
   if (tags.get('c')?.split('/')[0] !== 'relaxed') throw new Error('This message uses a header format that is not supported yet')
 
@@ -65,8 +67,16 @@ function readSignature(fields: readonly Field[], signatureField: Field): SignedM
 
   const from = findField(header, 'from:')
   const value = header.slice(from.index + 5, from.index + 5 + from.length)
-  const [, bracketed] = /<([^<>]*)>$/.exec(value) ?? []
+  // One sender, with or without a name. The circuit refuses the same characters outside quotes.
+  const [, bracketed] = /^(?:[^"<>,:;()@\\]|"(?:[^"\\]|\\.)*")*<([^<>]*)>$/.exec(value) ?? []
   const email = bracketed ?? value
+  if (/[<>,:;()\s"]/.test(email) || header.split(/\r\n/).filter((line) => line.startsWith('from:')).length !== 1) {
+    throw new Error('This message does not have exactly one sender')
+  }
+  const domain = email.toLowerCase().split('@').at(-1)!
+  if (domain !== signer && !domain.endsWith(`.${signer}`)) {
+    throw new Error("The signature on this message is not from the sender's mail provider")
+  }
   const subject = findField(header, 'subject:')
   const text = header.slice(subject.index + 8, subject.index + 8 + subject.length)
   const code = text.startsWith(CLAIM_SUBJECT) ? text.slice(CLAIM_SUBJECT.length) : ''

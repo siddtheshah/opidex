@@ -20,7 +20,7 @@ export async function circuitInputs(message: SignedMessage, statement: EmailStat
   if (message.from !== email) throw new Error('This message was sent from a different email account, or from a tagged one')
   if (message.claimCode !== claimCode) throw new Error('This message is for a different claim. Send one with the subject shown here')
   if (message.header.length > MAX_HEADER || message.fromField.length > MAX_FROM_VALUE) {
-    throw new Error('The signed part of this message is too long. Send a new one with fewer recipients')
+    throw new Error('The signed part of this message is too long. Send a new one with fewer recipients or a shorter sender name')
   }
   const keys = registry.find(email.slice(email.indexOf('@') + 1))
   if (!keys.length) throw new Error('Opidex does not know the signing key of this mail provider yet')

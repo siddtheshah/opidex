@@ -13,7 +13,7 @@ const CIRCUIT = new URL('../circuit/', import.meta.url)
 const ARTIFACT = new URL('../src/generated/circuit.json', import.meta.url)
 const VERIFIER = new URL('../../../contracts/opidex/src/generated/EmailClaimVerifier.sol', import.meta.url)
 
-// The commit of noir-bignum v0.9.2, and its one line that Noir 1.x cannot read. The line only computes a hint.
+// The commit of noir-bignum v0.9.2, and its one line that Noir 1.x cannot read. The circuit does not use the function it is in.
 const BIGNUM = 'https://codeload.github.com/noir-lang/noir-bignum/tar.gz/6e24b919bd3069694243dec7424bf3663bd7c2aa'
 const BIGNUM_FIX = { file: 'src/fns/unconstrained_ops.nr', from: '&[]', to: '@[]' }
 

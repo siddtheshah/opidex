@@ -20,7 +20,7 @@ The claimant sends an email from the account they are claiming. Its subject is e
 - The code names the hidden commitment, so nobody else can use the message for their own claim.
 - The claim number makes each message work once.
 - The block hash makes a message useful for 256 blocks only. Someone with brief access to a mailbox cannot collect messages for later.
-- Replies and automatic answers change the subject, so they cannot make a claim.
+- Replies and most automatic answers change the subject, so they do not make a claim.
 
 ### The proof
 
@@ -28,7 +28,7 @@ The browser makes the proof, so the message never leaves the device. The proof s
 
 1. a registered key signed the message headers, with RSA-2048 and SHA-256;
 2. the key belongs to the domain of the sender;
-3. the sender is the blinded email, without a tag;
+3. the only sender is the blinded email, without a tag;
 4. the subject holds the claim code.
 
 It has three public values: the root of the key registry, the blinded email and the claim code. It reveals nothing else, including which provider signed.
@@ -47,14 +47,14 @@ The registry is a Merkle tree with a leaf for each pair of sender domain and key
 
 - The circuit is written in Noir 1.1 and proven with Barretenberg 5.3 (UltraHonk). No setup of our own is needed. Proofs use the public points of the Aztec Ignition ceremony, pinned by hash.
 - It follows ZK Email's method but not its code. The `zkemail.nr` library does not compile with a current Noir version, so signature checking and header parsing are written here on the Noir team's libraries.
-- noir-bignum 0.9.2 needs a change to one line before Noir 1.x can read it. The line only computes a hint that the circuit checks afterwards. The build makes this change, and pins the library by commit.
+- noir-bignum 0.9.2 needs a change to one line before Noir 1.x can read it. The line is in a function that this circuit does not use. The build makes this change and pins the library by commit.
 - The compiled circuit and the Solidity verifier are committed. `npm run circuit:build` creates both.
 
 ### Measured
 
 | | |
 | --- | --- |
-| Circuit size | 158,058 gates |
+| Circuit size | 196,721 gates |
 | Claim in desktop Chromium, four threads | about 14 seconds |
 | Proof alone in Node.js, four threads | about 8 seconds |
 | Proof size | 9.5 KB |
@@ -74,6 +74,7 @@ The registry is a Merkle tree with a leaf for each pair of sender domain and key
 - **Mail provider**: it can sign a message for any of its accounts, and so claim their profiles. This also applies to whoever steals its key.
 - **Trusting the From field**: some providers let one customer send as another. A key may be registered only for domains whose provider prevents that.
 - **Tricking the owner**: someone can ask an owner to send a message with their code. The subject says that it is a claim, and the owner can take the profile back.
+- **Services that repeat a subject**: a mailing list, contact form or auto-reply that sends a stranger's subject unchanged from its own email account can be made to claim that account's profile. The owner can take it back.
 - **Tagged messages**: a message from `alex+shop@example.com` cannot claim `alex@example.com`, because some providers give tagged emails to other people.
 - **Key changes**: the registry cannot change after deployment. A provider that replaces its key would lock out its accounts.
 - **Message format**: only RSA-2048 with relaxed headers is supported, with signed headers of at most 1,024 bytes. Senders with letters outside ASCII in the email itself are not supported.

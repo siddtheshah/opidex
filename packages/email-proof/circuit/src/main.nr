@@ -136,6 +136,8 @@ fn read_from(
         }
     }
 
+    assert_only_sender(header, start, email_index - 1, email_index != start);
+
     // The email has to end the field, so a display name that looks like an email cannot be used instead.
     let email_end = email_index + email_length;
     let bare = (email_index == start) & (email_end == end);
@@ -154,6 +156,50 @@ fn read_from(
         }
     }
     email
+}
+
+/// Checks that the message has one sender field, and that no other sender stands in it before the "<" at `bracket`.
+/// Otherwise someone could add a second sender, and prove control of an email account that is not theirs.
+fn assert_only_sender(header: BoundedVec<u8, MAX_HEADER>, start: u32, bracket: u32, has_name: bool) {
+    let bytes = header.storage();
+    let name = "from:".as_bytes();
+    let mut fields = 0;
+    for i in 0..MAX_HEADER - 5 {
+        let mut starts = if i == 0 { true } else { bytes[i - 1] == LF };
+        for j in 0..5 {
+            starts &= bytes[i + j] == name[j];
+        }
+        fields += starts as u32;
+    }
+    assert(fields == 1, "Expected one sender field");
+
+    if has_name {
+        let mut quoted = false;
+        let mut escaped = false;
+        for i in 0..MAX_FROM_VALUE {
+            let index = start + i;
+            if index < bracket {
+                let byte = header.get(index);
+                assert(quoted | !SEPARATORS[byte as u32], "Expected one sender");
+                let is_quote = (byte == 0x22) & !escaped;
+                escaped = (byte == 0x5c) & !escaped;
+                quoted = quoted != is_quote;
+            }
+        }
+        assert(!quoted, "The sender name has an open quote");
+    }
+}
+
+/// Characters with a special meaning in a sender field, unless they are quoted.
+global SEPARATORS: [bool; 256] = separators();
+
+comptime fn separators() -> [bool; 256] {
+    let mut table = [false; 256];
+    let symbols = "<>,:;()@\\".as_bytes();
+    for i in 0..9 {
+        table[symbols[i] as u32] = true;
+    }
+    table
 }
 
 /// Maps the characters that an Opidex profile can have to lowercase, and every other one to zero.
