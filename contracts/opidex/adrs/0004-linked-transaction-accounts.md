@@ -20,6 +20,8 @@ Email has no profile field where an owner could publish a backlink. Mail provide
 
 ### Linking an email account
 
+Steps 1 and 3 and the table below are superseded by [ADR 0008](0008-email-profiles.md), because they would show publicly who owns the email account. The message names a hidden commitment instead of the handle, and a relay submits the proof instead of the profile's address.
+
 1. The user sends an email that names their Opidex handle and a one-time value from the contract. Their provider signs it.
 2. The browser turns the received copy into a zero-knowledge proof.
 3. The profile's address submits the proof. The contract checks it and records the link.

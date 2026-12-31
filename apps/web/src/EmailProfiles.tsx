@@ -1,5 +1,5 @@
 import { EmailProofType, type EmailProfile, type OpidexClient } from '@opidex/protocol'
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import type { Hex } from 'viem'
 import type { Wallet } from './App.tsx'
 import { complaints, describeError, formatDate } from './format.ts'
@@ -33,6 +33,7 @@ export function EmailProfiles({ client, wallet, busy, setBusy }: Props) {
   const [mine, setMine] = useState<EmailProfile[] | null>(null)
   // Emails are not public, so only ones typed on this page can be shown beside their profile.
   const [names, setNames] = useState<ReadonlyMap<Hex, string>>(new Map())
+  const lastShow = useRef(0)
   const [confirming, setConfirming] = useState<Hex | null>(null)
   const [result, setResult] = useState<{ error: boolean; message: string } | null>(null)
 
@@ -57,11 +58,18 @@ export function EmailProfiles({ client, wallet, busy, setBusy }: Props) {
   }
 
   async function show(target: string) {
-    const { emailId, profile } = await client.lookUpEmail(target)
-    const owner = profile?.claim?.publicOwner
-    const ownerProfiles = owner ? await client.listPublicEmails(owner.address) : []
-    setNames((known) => new Map(known).set(emailId, target))
-    setFound({ email: target, emailId, profile, ownerProfiles })
+    // A refresh after a complaint runs while the page is unlocked, so a newer lookup can overtake it.
+    const turn = ++lastShow.current
+    try {
+      const { emailId, profile } = await client.lookUpEmail(target)
+      const owner = profile?.claim?.publicOwner
+      const ownerProfiles = owner ? await client.listPublicEmails(owner.address) : []
+      if (turn !== lastShow.current) return
+      setNames((known) => new Map(known).set(emailId, target))
+      setFound({ email: target, emailId, profile, ownerProfiles })
+    } catch (cause) {
+      if (turn === lastShow.current) throw cause
+    }
   }
 
   async function reload() {
@@ -110,8 +118,11 @@ export function EmailProfiles({ client, wallet, busy, setBusy }: Props) {
 
   const foundClaim = found?.profile?.claim
   // A public owner is known at once. A hidden one is known only after the wallet has looked for its claims.
+  // Commitments are compared, because someone else may have claimed the same profile since then.
   const isMine =
-    foundClaim?.publicOwner?.address === wallet.address || mine?.some(({ id }) => id === found?.profile?.id)
+    !!foundClaim &&
+    (foundClaim.publicOwner?.address === wallet.address ||
+      mine?.some(({ claim }) => claim?.commitment === foundClaim.commitment))
 
   return (
     <section aria-label="Email profiles">

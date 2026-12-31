@@ -35,7 +35,6 @@ export class ChainRelay implements EmailProfileRelay {
   }
 
   async open(emailId: Hex, signature: Hex): Promise<void> {
-    if (await this.#isOpen(emailId)) return
     try {
       await this.#send(() =>
         this.#public.simulateContract({
@@ -48,7 +47,7 @@ export class ChainRelay implements EmailProfileRelay {
         () => this.#isOpen(emailId),
       )
     } catch (error) {
-      // Someone else may have opened the same profile first, which is just as good.
+      // The profile may be open already, which is just as good.
       if (!(await this.#isOpen(emailId))) throw error
     }
   }

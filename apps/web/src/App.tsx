@@ -107,7 +107,7 @@ export function App() {
               <ul className="entities">
                 {entities.map((entity) => (
                   <li key={entity.id}>
-                    <button onClick={() => setSelectedId(entity.id)}>
+                    <button disabled={busy} onClick={() => setSelectedId(entity.id)}>
                       <strong>{entity.name}</strong>
                       <span className="muted">{complaints(entity.reviewCount)} · volume undisclosed</span>
                     </button>

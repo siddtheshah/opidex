@@ -5,6 +5,8 @@ const CONTRACT_ERRORS: Record<string, string> = {
   HandleTaken: 'That handle is taken.',
   AlreadyRegistered: 'This address already has a registered profile.',
   PaymentAlreadyReviewed: 'This transaction already has a review.',
+  WrongEmailOwner: 'Another profile holds this email account now.',
+  EmailNotClaimed: 'Nobody holds this email account now. Claim it again first.',
   AttestationExpired: 'The payment check expired. Submit again.',
 }
 
