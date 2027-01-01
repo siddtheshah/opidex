@@ -72,7 +72,7 @@ Tickets, reviews and volume all start from one report of a payment. [ADR 0007](c
 
 New record formats should follow the replay rules in [ADR 0009](contracts/opidex/adrs/0009-chains-and-continuity.md): no chain ID, any sender, and no expiring approvals. Where that differs from ADRs 0004 to 0007, record the choice in a new ADR.
 
-- [ ] Let either side of a mocked payment report it, from the client to the contract on localnet. Both reports of one payment count once.
+- [ ] [Claimed: Claude-Reports | Deadline: 2027-01-01T18:06:38Z] Let either side of a mocked payment report it, from the client to the contract on localnet. Both reports of one payment count once.
 - [ ] Prototype an encrypted report that both parties can read and outsiders cannot. Cover on-chain payments, where the transaction ID and addresses are public.
 - [ ] Report every provable payment automatically from both the seller's software and the customer's app.
 
