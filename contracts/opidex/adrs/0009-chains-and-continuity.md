@@ -110,6 +110,7 @@ Before **full launch**:
 - [ ] Someone without host access has rebuilt Opidex on a new chain from public data alone.
 - [ ] The app reads and posts with the primary unavailable.
 - [ ] A record has been submitted through Ethereum, without the sequencer, on both chains.
+- [ ] Independent signers manage the email signing keys, as in phase 2 of [ADR 0004](0004-linked-transaction-accounts.md#signing-keys), if receipts are in use by then.
 - [ ] The continuity plan has been rehearsed from start to finish.
 
 ## Continuity plan

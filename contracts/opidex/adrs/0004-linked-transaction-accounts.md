@@ -2,7 +2,7 @@
 
 ## Status
 
-Draft, proposed 2026-12-30. Not ready to accept: see [Blockers](#blockers). If accepted, it replaces the attestor in [ADR 0002](0002-payment-attestations.md) for Stripe payments. [ADR 0005](0005-symmetric-review-tickets.md) proposes replacing the salted hash and allowing one profile per email account. [ADR 0006](0006-privacy-and-anonymity.md) proposes hiding links and replacing the handle in checkout tags with a code for each seller. [ADR 0008](0008-email-profiles.md) supersedes the parts marked below.
+Draft, proposed 2026-12-30 and amended 2027-01-01 with a plan for [signing keys](#signing-keys). Not ready to accept: see [Blockers](#blockers). If accepted, it replaces the attestor in [ADR 0002](0002-payment-attestations.md) for Stripe payments. [ADR 0005](0005-symmetric-review-tickets.md) proposes replacing the salted hash and allowing one profile per email account. [ADR 0006](0006-privacy-and-anonymity.md) proposes hiding links and replacing the handle in checkout tags with a code for each seller. [ADR 0008](0008-email-profiles.md) supersedes the parts marked below.
 
 ## Context
 
@@ -56,7 +56,33 @@ A cooperating merchant can also issue a ticket on-chain from its own address, wi
 
 ### Signing keys
 
-The contract needs the current DKIM keys of Stripe and each mail provider. A registry holds them. Changes need several independent signers and a public delay, and cannot affect existing reviews.
+The contract needs the current DKIM keys of Stripe and each mail provider. These are public keys that each domain publishes in DNS, which a contract cannot read. An on-chain **registry** holds copies of them.
+
+The project owner has decided that Opidex manages the registry first, and that a protocol then opens it to others.
+
+| Phase | Who can add or retire a key | Until |
+| --- | --- | --- |
+| 1. Managed | Opidex. Independent **watchers** can block a change, but not make one | Full launch |
+| 2. Shared | A group of independent signers, such as 3 of 5. Opidex holds at most one place | Phase 3 is proven |
+| 3. Open | Anyone who can prove what the domain published | |
+
+The contract allows moving to a later phase, but never back. Phase 2 is required for full launch under [ADR 0009](0009-chains-and-continuity.md#launch-stages).
+
+**Rules in every phase**
+
+- **Public delay**: a new key works 7 days after it is proposed. Anyone can compare it with DNS in that time.
+- **Blocking**: two watchers together can stop a pending change. One alone cannot, so a single watcher cannot halt Opidex.
+- **Retiring**: this takes the same 7 days. If a key has leaked, whoever manages the registry and two watchers can suspend it at once.
+- **No effect on the past**: no change can alter, hide or remove an existing review.
+- **Approved domains only**: receipts must be signed by `stripe.com`. A merchant controls the keys of its own domain, so receipts signed by one are not accepted as this kind of proof. Adding a mail provider's domain follows the same steps as adding a key.
+- **Replaced keys**: when a domain changes its key, the old one still works for messages dated before the change, until the review deadline in [ADR 0005](0005-symmetric-review-tickets.md) has passed. A leaked key does not get this.
+- **Same on every chain**: changes are signed and numbered, and replayed as records under ADR 0009. Each chain counts the delay from when it first saw the change, so nobody can shorten it with an old date.
+
+**If Opidex stops acting in phase 1**, the backup signers named at deployment can publicly request a specific change. If Opidex neither makes nor rejects it within 14 days, they take over and phase 2 begins. Rejecting needs a public reason. Silence alone is not a trigger, because keys can stay the same for years.
+
+**Noticing changes**: a public monitor checks the known keys in DNS several times a day, from several networks, and keeps a dated history. DNS cannot list every key a domain uses, so the app also reports the key name, and nothing else, when a receipt uses one the registry does not have.
+
+**Phase 3** has two possible forms. If a domain signs its DNS with DNSSEC, the contract can check a proof of the key and needs no signers. Otherwise, many independent checkers must agree on what DNS says. Which one works for Stripe is still to be tested.
 
 ## Alternatives
 
@@ -67,10 +93,16 @@ The contract needs the current DKIM keys of Stripe and each mail provider. A reg
 - **Opidex profile in Stripe customer metadata**: controlled by the merchant and repeated for every merchant. This was the first draft of this ADR.
 - **An unsalted hash of the email**: would allow only one profile per email account, but anyone could test guessed emails against it.
 
+- **Independent signers from the start**: removes the early trust in Opidex, but needs a group to be found and organized before the proofs are known to work. This was the rule in the previous draft.
+- **Opidex as the permanent manager**: simplest, but pressure on one party could eventually stop all reviews based on receipts.
+- **An existing registry, such as ZK Email's**: less to build, and worth testing for phase 3. Opidex would depend on its operators and on it covering Stripe.
+
 ## Threats and limits
 
 - **Providers**: a mail provider can forge messages from its own users, and Stripe can forge receipts.
 - **Key registry**: a false key allows fake links and reviews. A late update blocks new ones. A leaked old key could be used to forge old receipts.
+- **Managed phase**: Opidex could propose a false key, or refuse a real one. The first is stopped only if watchers notice within 7 days. The second can stop all new receipt-based reviews, but not single out one business.
+- **Key changes**: messages signed with a new key cannot be used for at least 7 days. Reviews are not urgent, but the review deadline must leave room for this.
 - **Several profiles per email account**: the salt hides this. Without a tag, the owner of an email account can choose which of their profiles claims a ticket.
 - **Wrong tag**: whoever types the email chooses the tag. The customer can see it on the receipt.
 - **Tag support**: some checkouts reject or remove tags, and some providers do not support them.
@@ -91,13 +123,15 @@ Each of these could change the decision.
 
 ## Open questions
 
-- Who signs key registry changes, and how long is the delay?
+- Who are the watchers and backup signers, and how are they replaced?
+- How often do Stripe and the main mail providers change keys? The monitor should run for some time before the delay is fixed.
+- Does `stripe.com` use DNSSEC?
 - How long do links last before renewal?
 - Do providers sign messages that users send to themselves? If not, linking without the relay needs a second inbox.
 
 ## Consequences
 
 - Stripe reviews no longer depend on an attestor. The mocked attestor stays for localnet.
-- The contract needs link records, proof checking and the key registry, so it must be deployed again. [ADR 0001](0001-ethereum-and-arweave.md) allows no owner, so the registry's limited authority changes the trust model.
+- The contract needs link records, proof checking and the key registry, so it must be deployed again. [ADR 0001](0001-ethereum-and-arweave.md) allows no owner, so the registry's limited authority changes the trust model. In phase 1 the host holds that authority, limited by the delay and the watchers.
 - Checking a proof costs more gas than checking a signature, which matters when choosing the production network.
 - On-chain payments need no email. The paying address signs the link itself.

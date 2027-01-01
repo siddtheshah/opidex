@@ -9,9 +9,10 @@ These need a human answer. Tasks that depend on one name it.
 - [ ] **Launch niche**: contractors, movers or online electronics.
 - [ ] **Refunds**: may a refunded customer still post a review, and is the refund shown?
 - [x] **Production network**: Base as primary, compatible with Arbitrum One. Full launch needs at least one L2 mirror. See [ADR 0009](contracts/opidex/adrs/0009-chains-and-continuity.md).
+- [ ] **Key watchers**: which independent people or groups can block a false email signing key, and which take over if Opidex stops? See [ADR 0004](contracts/opidex/adrs/0004-linked-transaction-accounts.md#signing-keys).
 - [ ] **Manifest signers**: who signs the public list of chains and contracts, and how many signatures does it need? See [ADR 0009](contracts/opidex/adrs/0009-chains-and-continuity.md).
 - [ ] **Seller replies**: may a business answer a review, and where is the answer stored?
-- [ ] **Signing keys**: who approves changes to the list of email signing keys, and with how much notice? See [ADR 0004](contracts/opidex/adrs/0004-linked-transaction-accounts.md).
+- [x] **Signing keys**: Opidex manages the list of email signing keys first, with 7 days' notice. Independent signers take over before full launch. See [ADR 0004](contracts/opidex/adrs/0004-linked-transaction-accounts.md).
 - [ ] **Reviews of customers**: may a business review a private person, and who can see it? See [ADR 0005](contracts/opidex/adrs/0005-symmetric-review-tickets.md).
 - [ ] **Posting fees**: what does it cost to publish volume, and is it the same for card and on-chain payments? See [ADR 0006](contracts/opidex/adrs/0006-privacy-and-anonymity.md).
 
@@ -54,7 +55,10 @@ An email account connects an Opidex profile to its payments, without a trusted s
 - [ ] Using the real receipt from the section above, check whether a resent copy can be told apart, and whether the signature covers the payment ID and a tagged recipient email.
 - [ ] Decide how a merchant's ticket and a receipt for the same payment count once, without letting a merchant use up its customer's ticket.
 - [ ] Prototype the email link proof in a browser. Measure proving time, and test whether providers sign messages that users send to themselves.
-- [ ] Build the registry of email signing keys, with several signers and a public delay. *Needs: Signing keys.*
+- [ ] Monitor the signing keys of Stripe and the main mail providers in DNS, and publish a dated history. Start early, to learn how often they change. Check whether `stripe.com` uses DNSSEC.
+- [ ] Build the registry of email signing keys, managed by Opidex, with a 7-day delay, blocking, suspension and takeover. Test that no change affects an existing review. *Needs: Key watchers.*
+- [ ] Hand the registry to independent signers before full launch, and test that it cannot be handed back. *Needs: Key watchers.*
+- [ ] Design open key management, where anyone can prove a key from DNS without named signers.
 - [ ] Add email links to the contract, with expiry, renewal and unlinking from either side. Settle profile recovery and the contract upgrade approach first.
 - [ ] Let customers claim tickets from receipts, following the tag in the email. Test missing, wrong and removed tags.
 - [ ] Let a cooperating merchant issue a ticket from its own address.
