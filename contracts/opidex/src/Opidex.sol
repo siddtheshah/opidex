@@ -3,6 +3,7 @@ pragma solidity 0.8.36;
 
 import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 import {EIP712} from "@openzeppelin/contracts/utils/cryptography/EIP712.sol";
+import {MessageHashUtils} from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 
 /// @notice Checks a proof about a signed email. Generated from the circuit in packages/email-proof.
 interface IEmailVerifier {
@@ -13,7 +14,8 @@ interface IEmailVerifier {
 /// @notice Records negative reviews backed by an attested payment. One payment allows one review.
 /// @dev There is no owner, pause, upgrade, edit or delete path. The attestor is fixed at deployment.
 ///      The attestor vouches for payments and merchant names, and says which blinded email belongs to which email
-///      profile. It cannot write or remove reviews. The email verifier and its signing keys are fixed at deployment too.
+///      profile. It also signs reports of payments. It cannot write or remove reviews. The email verifier and its
+///      signing keys are fixed at deployment too.
 contract Opidex is EIP712 {
     enum ProofType {
         None,
@@ -93,7 +95,12 @@ contract Opidex is EIP712 {
     );
     bytes32 private constant ENTITY_TYPEHASH = keccak256("EntityProfile(bytes32 entityId,string name)");
     bytes32 private constant EMAIL_PROFILE_TYPEHASH = keccak256("EmailProfile(bytes32 emailId)");
+    bytes32 private constant REPORT_TYPEHASH =
+        keccak256("TransactionReport(bytes32 reportId,uint32 deadlineWeek,bool mocked,bytes sealedReport)");
     bytes32 private constant EMAIL_BINDING_TYPEHASH = keccak256("EmailBinding(bytes32 emailId,bytes32 blindedEmail)");
+
+    /// @notice The length of every sealed report, so that its size says nothing about the payment.
+    uint256 public constant SEALED_REPORT_BYTES = 336;
 
     /// @notice How long a claimed email stays linked before its owner must prove control again.
     uint64 public constant EMAIL_LINK_LIFETIME = 365 days;
@@ -102,12 +109,17 @@ contract Opidex is EIP712 {
     IEmailVerifier public immutable emailVerifier;
     /// @notice Root of a tree with the signing key of each mail domain. The proof shows that one of them was used, not which.
     bytes32 public immutable emailKeyRoot;
+    /// @dev Names no chain and no contract, so that a signed record can be replayed on every chain of this environment.
+    bytes32 private immutable _recordDomainSeparator;
 
     mapping(address owner => string handle) public handleOf;
     mapping(bytes32 handleHash => address owner) private _ownerByHandle;
     mapping(bytes32 paymentKey => bool used) public paymentUsed;
     /// @notice Reviewed volume in minor units. Currencies are never added together.
     mapping(bytes32 entityId => mapping(bytes3 currency => uint256 amount)) public reviewedVolume;
+
+    /// @notice When reviews of a reported payment close: at `week * 7 days` after 1970. Zero if not reported.
+    mapping(bytes32 reportId => uint32 week) public reportDeadlineWeek;
 
     mapping(bytes32 entityId => Profile) private _profiles;
     bytes32[] private _entityIds;
@@ -128,6 +140,10 @@ contract Opidex is EIP712 {
     event EmailClaimed(bytes32 indexed emailId, bytes32 commitment, uint64 claimNumber, uint64 expiresAt);
     event EmailReleased(bytes32 indexed emailId, uint64 claimNumber);
     event EmailLinkPublished(bytes32 indexed emailId, address indexed owner);
+    /// @dev Holds the whole signed record, so anyone can replay it on another chain.
+    event TransactionReported(
+        bytes32 indexed reportId, uint32 indexed deadlineWeek, bool mocked, bytes sealedReport, bytes signature
+    );
 
     error InvalidAttestor();
     error InvalidEmailVerifier();
@@ -152,13 +168,28 @@ contract Opidex is EIP712 {
     error InvalidEmailProof();
     error EmailNotClaimed();
     error WrongEmailOwner();
+    error InvalidEnvironment();
+    error InvalidReport();
+    error AlreadyReported();
 
-    constructor(address attestor_, IEmailVerifier emailVerifier_, bytes32 emailKeyRoot_) EIP712("Opidex", "1") {
+    /// @param environmentSalt The same on every chain of one environment, and different for localnet, testnets and production.
+    constructor(address attestor_, IEmailVerifier emailVerifier_, bytes32 emailKeyRoot_, bytes32 environmentSalt)
+        EIP712("Opidex", "1")
+    {
         if (attestor_ == address(0)) revert InvalidAttestor();
         if (address(emailVerifier_).code.length == 0 || emailKeyRoot_ == bytes32(0)) revert InvalidEmailVerifier();
         attestor = attestor_;
         emailVerifier = emailVerifier_;
         emailKeyRoot = emailKeyRoot_;
+        if (environmentSalt == bytes32(0)) revert InvalidEnvironment();
+        _recordDomainSeparator = keccak256(
+            abi.encode(
+                keccak256("EIP712Domain(string name,string version,bytes32 salt)"),
+                keccak256("Opidex"),
+                keccak256("1"),
+                environmentSalt
+            )
+        );
     }
 
     /// @notice Registers a profile for the calling address under a unique, permanent handle of 3-32 characters from a-z, 0-9 and _.
@@ -226,6 +257,31 @@ contract Opidex is EIP712 {
             })
         );
         emit ReviewSubmitted(payment.entityId, msg.sender, payment.paymentKey, arweaveTxId, contentHash);
+    }
+
+    /// @notice Records that a payment happened, without showing who took part or how much was paid.
+    /// @param reportId Hash of the sealed details and a secret that only the two sides and the attestor know.
+    /// @param mocked Whether the payment is made up. This is the only thing shown about its source.
+    /// @param sealedReport The details, encrypted so that either side can read them.
+    /// @dev Anyone may send this, at any time. The attestor always gives the same report for the same payment, so the
+    ///      second side to report it changes nothing.
+    function reportTransaction(
+        bytes32 reportId,
+        uint32 deadlineWeek,
+        bool mocked,
+        bytes calldata sealedReport,
+        bytes calldata signature
+    ) external {
+        if (reportId == bytes32(0) || deadlineWeek == 0 || sealedReport.length != SEALED_REPORT_BYTES) {
+            revert InvalidReport();
+        }
+        if (reportDeadlineWeek[reportId] != 0) revert AlreadyReported();
+        bytes32 structHash =
+            keccak256(abi.encode(REPORT_TYPEHASH, reportId, deadlineWeek, mocked, keccak256(sealedReport)));
+        _requireSignedByAttestor(MessageHashUtils.toTypedDataHash(_recordDomainSeparator, structHash), signature);
+
+        reportDeadlineWeek[reportId] = deadlineWeek;
+        emit TransactionReported(reportId, deadlineWeek, mocked, sealedReport, signature);
     }
 
     /// @notice Opens an unclaimed profile for an email account its creator may not control.
@@ -388,7 +444,11 @@ contract Opidex is EIP712 {
     }
 
     function _requireAttested(bytes32 structHash, bytes calldata signature) private view {
-        (address signer, ECDSA.RecoverError err,) = ECDSA.tryRecover(_hashTypedDataV4(structHash), signature);
+        _requireSignedByAttestor(_hashTypedDataV4(structHash), signature);
+    }
+
+    function _requireSignedByAttestor(bytes32 digest, bytes calldata signature) private view {
+        (address signer, ECDSA.RecoverError err,) = ECDSA.tryRecover(digest, signature);
         if (err != ECDSA.RecoverError.NoError || signer != attestor) revert InvalidAttestation();
     }
 }

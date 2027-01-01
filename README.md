@@ -58,12 +58,18 @@ The chain stores a keyed hash instead of the email, and hides which registered p
 
 On localnet, a small mail server plays the part of the mail providers. Try `alex@example.com` with the mailbox password `mock-alex`. The signatures and proofs are real, but messages from real providers do not work yet. See [ADR 0010](contracts/opidex/adrs/0010-email-proofs.md).
 
+## Transaction reports
+
+Either side of a completed payment can report it, even if the other side has never joined. The report goes on-chain encrypted, and besides the attestor only the two sides can open it, each with the transaction ID and its own email or merchant ID. Everyone else sees that some payment was reported, and when the time to review it ends. If both sides report a payment, it counts once.
+
+Reports work from the client library on localnet: see `reportTransaction` and `findReport` in [`client.ts`](packages/protocol/src/client.ts). Reviews do not use them yet. See [ADR 0011](contracts/opidex/adrs/0011-reporting-on-localnet.md) for the design.
+
 ## Workspace
 
 | Package | Path | Purpose |
 | --- | --- | --- |
 | `@opidex/web` | [`apps/web`](apps/web) | React app for profiles, email claims and reviews |
-| `@opidex/attestor` | [`services/attestor`](services/attestor) | Checks payments, signs records, and relays text to Arweave and email claims to Ethereum |
+| `@opidex/attestor` | [`services/attestor`](services/attestor) | Checks payments, signs records, and relays text to Arweave, and email claims and payment reports to Ethereum |
 | `@opidex/protocol` | [`packages/protocol`](packages/protocol) | Shared types, hashing, review format and client |
 | `@opidex/email-proof` | [`packages/email-proof`](packages/email-proof) | Circuit and prover for signed emails |
 | `@opidex/contracts` | [`contracts/opidex`](contracts/opidex) | Solidity contract and [design decisions](contracts/opidex/adrs/README.md) |

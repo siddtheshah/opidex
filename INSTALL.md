@@ -41,14 +41,16 @@ To change a port, copy `.env.example` to `.env`. The web app reads the same file
 
 ## Mocked transactions
 
-| Transaction ID | Business | Result |
-| --- | --- | --- |
-| `pi_mock_northwind_001` | Northwind Movers | Accepted |
-| `pi_mock_northwind_002` | Northwind Movers | Accepted |
-| `pi_mock_northwind_pending` | Northwind Movers | Refused: payment not completed |
-| `pi_mock_brightline_001` | Brightline Contracting | Accepted |
-| `pi_mock_voltcart_001`, `pi_mock_voltcart_002` | VoltCart Electronics | Accepted from the client library. It has no profile yet, so the web app doesn't list it. |
-| `pi_mock_sam_001`, `pi_mock_sam_002` | None. Paid to `sam@example.com` | Accepted under **Email profiles**, after you find that email |
+| Transaction ID | Customer | Business | Result |
+| --- | --- | --- | --- |
+| `pi_mock_northwind_001` | `alex@example.com` | Northwind Movers | Accepted |
+| `pi_mock_northwind_002` | `sam@example.com` | Northwind Movers | Accepted |
+| `pi_mock_northwind_pending` | `alex@example.com` | Northwind Movers | Refused: payment not completed |
+| `pi_mock_brightline_001` | `alex@example.com` | Brightline Contracting | Accepted |
+| `pi_mock_voltcart_001`, `pi_mock_voltcart_002` | `alex@work.example`, `sam@example.com` | VoltCart Electronics | Accepted from the client library. It has no profile yet, so the web app doesn't list it. |
+| `pi_mock_sam_001`, `pi_mock_sam_002` | `alex@example.com`, `hello@northwind.example` | None. Paid to `sam@example.com` | Accepted under **Email profiles**, after you find that email |
+
+The result is for reviews. Every completed payment can also be reported from the client library, by its customer or its payee.
 
 Edit [`fixtures/localnet/transactions.json`](fixtures/localnet/transactions.json) and restart the localnet to add more.
 

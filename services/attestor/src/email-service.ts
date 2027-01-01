@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto'
-import { AttestorError, attestationDomain, attestationTypes, blindEmail, normalizeEmail, type EmailBinding } from '@opidex/protocol'
+import { AttestorError, attestationDomain, attestationTypes, blindEmail, type EmailBinding } from '@opidex/protocol'
 import { bytesToHex, isHex, type Address, type Hex, type LocalAccount } from 'viem'
 import type { EmailHasher } from './email-hasher.ts'
-import { requireBytes32, requireObject } from './requests.ts'
+import { requireBytes32, requireEmail, requireObject } from './requests.ts'
 import type { EmailProfileRelay } from './types.ts'
 
 export interface EmailProfileOptions {
@@ -88,15 +88,6 @@ export class EmailProfileService {
     const ownerHash = requireBytes32(body.ownerHash, 'ownerHash')
     await this.#relay.release(emailId, ownerHash, requireBytes32(body.releaseKey, 'releaseKey'))
     return { emailId }
-  }
-}
-
-function requireEmail(value: unknown): string {
-  if (typeof value !== 'string') throw new AttestorError('INVALID_REQUEST', 'email is required')
-  try {
-    return normalizeEmail(value)
-  } catch (error) {
-    throw new AttestorError('INVALID_REQUEST', (error as Error).message)
   }
 }
 

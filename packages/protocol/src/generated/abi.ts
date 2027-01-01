@@ -16,6 +16,11 @@ export const opidexAbi = [
         "internalType": "bytes32",
         "name": "emailKeyRoot_",
         "type": "bytes32"
+      },
+      {
+        "internalType": "bytes32",
+        "name": "environmentSalt",
+        "type": "bytes32"
       }
     ],
     "stateMutability": "nonpayable",
@@ -24,6 +29,11 @@ export const opidexAbi = [
   {
     "inputs": [],
     "name": "AlreadyRegistered",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "AlreadyReported",
     "type": "error"
   },
   {
@@ -98,12 +108,22 @@ export const opidexAbi = [
   },
   {
     "inputs": [],
+    "name": "InvalidEnvironment",
+    "type": "error"
+  },
+  {
+    "inputs": [],
     "name": "InvalidHandle",
     "type": "error"
   },
   {
     "inputs": [],
     "name": "InvalidPayment",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "InvalidReport",
     "type": "error"
   },
   {
@@ -316,6 +336,43 @@ export const opidexAbi = [
     "type": "event"
   },
   {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "bytes32",
+        "name": "reportId",
+        "type": "bytes32"
+      },
+      {
+        "indexed": true,
+        "internalType": "uint32",
+        "name": "deadlineWeek",
+        "type": "uint32"
+      },
+      {
+        "indexed": false,
+        "internalType": "bool",
+        "name": "mocked",
+        "type": "bool"
+      },
+      {
+        "indexed": false,
+        "internalType": "bytes",
+        "name": "sealedReport",
+        "type": "bytes"
+      },
+      {
+        "indexed": false,
+        "internalType": "bytes",
+        "name": "signature",
+        "type": "bytes"
+      }
+    ],
+    "name": "TransactionReported",
+    "type": "event"
+  },
+  {
     "inputs": [],
     "name": "EMAIL_LINK_LIFETIME",
     "outputs": [
@@ -323,6 +380,19 @@ export const opidexAbi = [
         "internalType": "uint64",
         "name": "",
         "type": "uint64"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "SEALED_REPORT_BYTES",
+    "outputs": [
+      {
+        "internalType": "uint256",
+        "name": "",
+        "type": "uint256"
       }
     ],
     "stateMutability": "view",
@@ -908,6 +978,58 @@ export const opidexAbi = [
       }
     ],
     "name": "releaseEmail",
+    "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "bytes32",
+        "name": "reportId",
+        "type": "bytes32"
+      }
+    ],
+    "name": "reportDeadlineWeek",
+    "outputs": [
+      {
+        "internalType": "uint32",
+        "name": "week",
+        "type": "uint32"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "bytes32",
+        "name": "reportId",
+        "type": "bytes32"
+      },
+      {
+        "internalType": "uint32",
+        "name": "deadlineWeek",
+        "type": "uint32"
+      },
+      {
+        "internalType": "bool",
+        "name": "mocked",
+        "type": "bool"
+      },
+      {
+        "internalType": "bytes",
+        "name": "sealedReport",
+        "type": "bytes"
+      },
+      {
+        "internalType": "bytes",
+        "name": "signature",
+        "type": "bytes"
+      }
+    ],
+    "name": "reportTransaction",
     "outputs": [],
     "stateMutability": "nonpayable",
     "type": "function"

@@ -7,6 +7,7 @@
   "transactions": [
     {
       "id": "pi_mock_northwind_001",
+      "payerEmail": "alex@example.com",
       "merchantId": "acct_mock_northwind",
       "amount": 128000,
       "currency": "USD",
@@ -15,6 +16,7 @@
     },
     {
       "id": "pi_mock_northwind_002",
+      "payerEmail": "sam@example.com",
       "merchantId": "acct_mock_northwind",
       "amount": 64500,
       "currency": "USD",
@@ -23,6 +25,7 @@
     },
     {
       "id": "pi_mock_northwind_pending",
+      "payerEmail": "alex@example.com",
       "merchantId": "acct_mock_northwind",
       "amount": 30000,
       "currency": "USD",
@@ -31,6 +34,7 @@
     },
     {
       "id": "pi_mock_brightline_001",
+      "payerEmail": "alex@example.com",
       "merchantId": "acct_mock_brightline",
       "amount": 845000,
       "currency": "USD",
@@ -39,6 +43,7 @@
     },
     {
       "id": "pi_mock_voltcart_001",
+      "payerEmail": "alex@work.example",
       "merchantId": "acct_mock_voltcart",
       "amount": 23999,
       "currency": "EUR",
@@ -47,6 +52,7 @@
     },
     {
       "id": "pi_mock_voltcart_002",
+      "payerEmail": "sam@example.com",
       "merchantId": "acct_mock_voltcart",
       "amount": 8950,
       "currency": "EUR",
@@ -55,6 +61,7 @@
     },
     {
       "id": "pi_mock_sam_001",
+      "payerEmail": "Alex+moving@example.com",
       "payeeEmail": "sam@example.com",
       "amount": 42000,
       "currency": "USD",
@@ -63,6 +70,7 @@
     },
     {
       "id": "pi_mock_sam_002",
+      "payerEmail": "hello@northwind.example",
       "payeeEmail": "Sam+jobs@example.com",
       "amount": 18500,
       "currency": "USD",
