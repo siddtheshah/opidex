@@ -34,8 +34,14 @@ export interface MailAccount {
   password: string
 }
 
-/** A mailbox that sends a message to itself and returns the original that arrives. */
-export type SendToSelf = (subject: string) => Promise<string>
+/** Sends a message with this subject from a real mailbox, and returns the original with the provider's signature. */
+export type SendSigned = (subject: string) => Promise<string>
+
+/**
+ * Nobody can receive mail at this domain, so the provider returns the message it signed inside its failure notice. That
+ * saves a second mailbox. Gmail does not sign a message that someone sends to themselves.
+ */
+const UNDELIVERABLE = 'claims@example.com'
 
 type LookUpTxt = (name: string) => Promise<string[][]>
 
@@ -65,7 +71,7 @@ export async function readSigningKeys(domain: string, selectors: readonly string
 }
 
 /** Signs in to a real mailbox. Nothing here logs, and errors leave out the email and the password. */
-export function connectMailbox(account: MailAccount, provider: MailProvider, timeoutMs = 120_000): SendToSelf {
+export function connectMailbox(account: MailAccount, provider: MailProvider, timeoutMs = 120_000): SendSigned {
   const auth = { user: account.email, pass: account.password }
   return async (subject) => {
     const inbox = new ImapFlow({ ...provider.imap, auth, logger: false })
@@ -78,7 +84,7 @@ export function connectMailbox(account: MailAccount, provider: MailProvider, tim
       await signIn('send', transport.verify(), provider)
       const { uidNext } = await inbox.mailboxOpen('INBOX', { readOnly: true })
       await transport
-        .sendMail({ from: account.email, to: account.email, subject, text: 'Sent to claim an Opidex profile.' })
+        .sendMail({ from: account.email, to: UNDELIVERABLE, subject, text: 'Sent to claim an Opidex profile.' })
         .catch(({ code, responseCode }: { code?: string; responseCode?: number }) => {
           // The server's own words can repeat the email.
           throw new Error(`The mail provider did not accept the message (${responseCode ?? code ?? 'unknown error'})`)
@@ -86,19 +92,29 @@ export function connectMailbox(account: MailAccount, provider: MailProvider, tim
 
       for (const deadline = Date.now() + timeoutMs; Date.now() < deadline; await delay(2_000)) {
         await inbox.noop()
-        // Compared here, because mail servers differ in how they search for a long subject.
-        for (const { envelope, uid } of await inbox.fetchAll(`${uidNext}:*`, { envelope: true }, { uid: true })) {
-          if (envelope?.subject?.replace(/\s+/g, ' ') !== subject) continue
-          const message = await inbox.fetchOne(String(uid), { source: true }, { uid: true })
-          if (message && message.source) return message.source.toString()
+        for (const { source } of await inbox.fetchAll(`${uidNext}:*`, { source: true }, { uid: true })) {
+          const original = source && returnedMessage(source.toString())
+          if (original && original.includes(subject.split(' ').at(-1)!)) return original
         }
       }
-      throw new Error(`The message did not arrive in the inbox within ${timeoutMs / 1000} seconds. Check the spam folder`)
+      throw new Error(`The mail provider did not return the message within ${timeoutMs / 1000} seconds. Check the inbox and the spam folder`)
     } finally {
       transport.close()
       inbox.close()
     }
   }
+}
+
+/** Takes the original out of a failure notice (RFC 3462). Providers return all of it, or only its headers. */
+export function returnedMessage(notice: string): string | null {
+  const lines = notice.split(/\r?\n/)
+  const part = lines.findIndex((line) => /^Content-Type:\s*(message\/rfc822|text\/rfc822-headers)\b/i.test(line))
+  if (part < 0) return null
+  const start = lines.indexOf('', part) + 1
+  // The part ends at the boundary of whichever multipart holds it.
+  const boundaries = [...lines.slice(0, part).join('\n').matchAll(/boundary="?([^"\s;]+)/gi)].map(([, name]) => `--${name}`)
+  const length = lines.slice(start).findIndex((line) => boundaries.some((boundary) => line.startsWith(boundary)))
+  return lines.slice(start, length < 0 ? undefined : start + length).join('\r\n')
 }
 
 async function signIn(action: string, attempt: Promise<unknown>, { passwordHelp }: MailProvider): Promise<void> {

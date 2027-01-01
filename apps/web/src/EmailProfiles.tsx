@@ -252,7 +252,11 @@ function ClaimForm({ draft, handle, busy, run, onProve, onRestart }: ClaimProps)
   return (
     <section aria-label="Claim this email account">
       <h4>1. Send a message from {draft.email}</h4>
-      <p>It can go to any mailbox. The subject must be exactly this. It works only for this claim, and only for a short time:</p>
+      <p>
+        Send it to a mailbox at another provider, and use the copy that arrives there. Some providers, such as Gmail, do
+        not sign messages that you send to yourself. The subject must be exactly this. It works only for this claim, and
+        only for a short time:
+      </p>
       <p>
         <code aria-label="Subject">{draft.subject}</code>
       </p>

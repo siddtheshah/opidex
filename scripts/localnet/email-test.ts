@@ -2,13 +2,13 @@ import { parseSignedMessage, EmailProver } from '@opidex/email-proof'
 import { loadProvingPoints } from '@opidex/email-proof/points'
 import type { ProveEmail, SigningKey } from '@opidex/protocol'
 import type { Address } from 'viem'
-import type { SendToSelf } from './real-mail.ts'
+import type { SendSigned } from './real-mail.ts'
 import { freePort, startLocalnet } from './stack.ts'
 
 export interface EmailTestOptions {
   email: string
   signingKeys: readonly SigningKey[]
-  sendToSelf: SendToSelf
+  sendSigned: SendSigned
   arweaveDirectory: string
   /** Keeps the original, to look into a failure. */
   saveMessage?: (message: string) => Promise<void>
@@ -16,7 +16,7 @@ export interface EmailTestOptions {
 }
 
 /** Claims a profile on a new localnet with a message from a real mailbox. Never logs the email. */
-export async function runEmailTest({ email, signingKeys, sendToSelf, arweaveDirectory, saveMessage, log }: EmailTestOptions): Promise<void> {
+export async function runEmailTest({ email, signingKeys, sendSigned, arweaveDirectory, saveMessage, log }: EmailTestOptions): Promise<void> {
   const localnet = await startLocalnet({
     rpcPort: 0, arweavePort: await freePort(), attestorPort: 0, mailPort: 0, arweaveDirectory, signingKeys,
     transactions: [{
@@ -36,11 +36,11 @@ export async function runEmailTest({ email, signingKeys, sendToSelf, arweaveDire
     log('✓ A stranger complained about a mocked payment, which created an unclaimed profile for the email')
 
     const [draft, other] = await Promise.all([client.prepareEmailClaim(owner, email), client.prepareEmailClaim(stranger, email)])
-    log('  Sending the claim message and waiting for it to arrive')
-    const message = await sendToSelf(draft.subject)
+    log('  Sending the claim message to an address that cannot receive it, and waiting for the provider to return it')
+    const message = await sendSigned(draft.subject)
     await saveMessage?.(message)
     const signed = parseSignedMessage(message)
-    log(`✓ The message arrived with a signature. Its signed part has ${signed.header.length} bytes, and the limit is 1024`)
+    log(`✓ The message came back with the provider's signature. Its signed part has ${signed.header.length} bytes, and the limit is 1024`)
 
     prover = await EmailProver.start(deployment.signingKeys, await loadProvingPoints())
     const prove: ProveEmail = prover.prove.bind(prover)

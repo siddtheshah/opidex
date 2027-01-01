@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { runEmailTest } from './email-test.ts'
 import { LocalMail } from './mail.ts'
-import { readSigningKeys } from './real-mail.ts'
+import { readSigningKeys, returnedMessage } from './real-mail.ts'
 
 const record = (bits: number) => {
   const { publicKey } = generateKeyPairSync('rsa', { modulusLength: bits })
@@ -33,6 +33,19 @@ test('signing keys come from DNS, without withdrawn, short or missing ones', asy
   await assert.rejects(readSigningKeys('mail.example', ['current'], offline), /offline/)
 })
 
+test('a failure notice gives back the message inside it', () => {
+  const original = 'DKIM-Signature: v=1; d=mail.example\r\nFrom: burner@mail.example\r\nSubject: Opidex claim\r\n 00ff\r\n\r\nText\r\n'
+  const notice = (type: string, text: string) => [
+    'From: Mail Delivery Subsystem <mailer-daemon@mail.example>', 'Content-Type: multipart/report; boundary="outer"; report-type=delivery-status', '',
+    '--outer', 'Content-Type: multipart/related; boundary="inner"', '', '--inner', 'Content-Type: text/plain', '', 'Not delivered', '--inner--',
+    '--outer', 'Content-Type: message/delivery-status', '', 'Status: 5.1.10', '',
+    '--outer', `Content-Type: ${type}`, 'Content-Description: original', '', text, '--outer--', '',
+  ].join('\r\n')
+  assert.equal(returnedMessage(notice('message/rfc822', original)), original)
+  assert.equal(returnedMessage(notice('text/rfc822-headers; charset=us-ascii', original)), original)
+  assert.equal(returnedMessage(original), null)
+})
+
 test('the real email test claims a profile, and its output never names the email', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'opidex-email-test-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
@@ -42,11 +55,11 @@ test('the real email test claims a profile, and its output never names the email
   const options = {
     email, signingKeys: provider.signingKeys, arweaveDirectory: join(directory, 'arweave'), log: (line: string) => lines.push(line),
   }
-  await runEmailTest({ ...options, sendToSelf: (subject) => provider.sign(email, { subject }) })
+  await runEmailTest({ ...options, sendSigned: (subject) => provider.sign(email, { subject }) })
   assert.match(lines.at(-1)!, /^✓ The contract accepted the proof/)
   assert.ok(!lines.join().includes('burner'))
   await assert.rejects(
-    runEmailTest({ ...options, sendToSelf: async (subject) => `From: ${email}\r\nSubject: ${subject}\r\n\r\nNot signed` }),
+    runEmailTest({ ...options, sendSigned: async (subject) => `From: ${email}\r\nSubject: ${subject}\r\n\r\nNot signed` }),
     /no signature from its mail provider/,
   )
 })

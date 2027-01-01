@@ -26,7 +26,7 @@ try {
     email,
     signingKeys,
     // Google shows app passwords in groups of four, and the spaces are not part of them.
-    sendToSelf: connectMailbox({ email, password: OPIDEX_TEST_EMAIL_PASSWORD.replace(/\s/g, '') }, provider),
+    sendSigned: connectMailbox({ email, password: OPIDEX_TEST_EMAIL_PASSWORD.replace(/\s/g, '') }, provider),
     arweaveDirectory: `${directory}/arweave`,
     saveMessage: async (message) => {
       await mkdir(directory, { recursive: true })

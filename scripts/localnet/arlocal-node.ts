@@ -1,8 +1,8 @@
 // Runs one arlocal gateway on loopback: node arlocal-node.ts <port> <data directory>
+import buffer from 'node:buffer'
 import { once } from 'node:events'
 import { createServer, type Server } from 'node:net'
 import { join } from 'node:path'
-import arlocalModule from 'arlocal'
 
 const port = Number(process.argv[2])
 const directory = process.argv[3]
@@ -13,6 +13,12 @@ const probe = createServer().listen(port, '127.0.0.1')
 await once(probe, 'listening')
 probe.close()
 await once(probe, 'close')
+
+// An old dependency of arlocal needs this constructor, which Node.js 26 no longer has.
+if (!('SlowBuffer' in buffer)) {
+  Object.assign(buffer, { SlowBuffer: function SlowBuffer(size: number) { return Buffer.allocUnsafeSlow(size) } })
+}
+const { default: arlocalModule } = await import('arlocal')
 
 type ArLocalClass = typeof arlocalModule
 const ArLocal = (arlocalModule as unknown as { default?: ArLocalClass }).default ?? arlocalModule
