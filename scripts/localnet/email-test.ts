@@ -36,11 +36,11 @@ export async function runEmailTest({ email, signingKeys, sendSigned, arweaveDire
     log('✓ A stranger complained about a mocked payment, which created an unclaimed profile for the email')
 
     const [draft, other] = await Promise.all([client.prepareEmailClaim(owner, email), client.prepareEmailClaim(stranger, email)])
-    log('  Sending the claim message to an address that cannot receive it, and waiting for the provider to return it')
+    log('  Sending the claim message to the mailbox itself and to an address that cannot receive it')
     const message = await sendSigned(draft.subject)
     await saveMessage?.(message)
     const signed = parseSignedMessage(message)
-    log(`✓ The message came back with the provider's signature. Its signed part has ${signed.header.length} bytes, and the limit is 1024`)
+    log(`✓ Got the message with the provider's signature. Its signed part has ${signed.header.length} bytes, and the limit is 1024`)
 
     prover = await EmailProver.start(deployment.signingKeys, await loadProvingPoints())
     const prove: ProveEmail = prover.prove.bind(prover)

@@ -38,8 +38,8 @@ export interface MailAccount {
 export type SendSigned = (subject: string) => Promise<string>
 
 /**
- * Nobody can receive mail at this domain, so the provider returns the message it signed inside its failure notice. That
- * saves a second mailbox. Gmail does not sign a message that someone sends to themselves.
+ * Nobody can receive mail at this domain, so the provider returns the message inside a failure notice. The mailbox also
+ * gets its own copy. Gmail does not sign a message that goes only to its sender, so either copy may be the signed one.
  */
 const UNDELIVERABLE = 'claims@example.com'
 
@@ -71,7 +71,7 @@ export async function readSigningKeys(domain: string, selectors: readonly string
 }
 
 /** Signs in to a real mailbox. Nothing here logs, and errors leave out the email and the password. */
-export function connectMailbox(account: MailAccount, provider: MailProvider, timeoutMs = 120_000): SendSigned {
+export function connectMailbox(account: MailAccount, provider: MailProvider, log: (line: string) => void, timeoutMs = 120_000): SendSigned {
   const auth = { user: account.email, pass: account.password }
   return async (subject) => {
     const inbox = new ImapFlow({ ...provider.imap, auth, logger: false })
@@ -84,20 +84,28 @@ export function connectMailbox(account: MailAccount, provider: MailProvider, tim
       await signIn('send', transport.verify(), provider)
       const { uidNext } = await inbox.mailboxOpen('INBOX', { readOnly: true })
       await transport
-        .sendMail({ from: account.email, to: UNDELIVERABLE, subject, text: 'Sent to claim an Opidex profile.' })
+        .sendMail({ from: account.email, to: [UNDELIVERABLE, account.email], subject, text: 'Sent to claim an Opidex profile.' })
         .catch(({ code, responseCode }: { code?: string; responseCode?: number }) => {
           // The server's own words can repeat the email.
           throw new Error(`The mail provider did not accept the message (${responseCode ?? code ?? 'unknown error'})`)
         })
 
+      const seen = new Set<number>()
       for (const deadline = Date.now() + timeoutMs; Date.now() < deadline; await delay(2_000)) {
         await inbox.noop()
-        for (const { source } of await inbox.fetchAll(`${uidNext}:*`, { source: true }, { uid: true })) {
-          const original = source && returnedMessage(source.toString())
-          if (original && original.includes(subject.split(' ').at(-1)!)) return original
+        const arrived = await inbox.fetchAll(`${uidNext}:*`, { source: true }, { uid: true })
+        for (const { uid, source } of arrived) {
+          if (!source || seen.has(uid)) continue
+          const returned = returnedMessage(source.toString())
+          const message = returned ?? source.toString()
+          if (uid < uidNext || !message.includes(subject.split(' ').at(-1)!)) continue
+          seen.add(uid)
+          const signed = /^DKIM-Signature:/im.test(message.split(/\r?\n\r?\n/, 1)[0]!)
+          log(`  The ${returned === null ? 'copy in the inbox' : 'copy in the failure notice'} is ${signed ? 'signed' : 'not signed'}`)
+          if (signed) return message
         }
       }
-      throw new Error(`The mail provider did not return the message within ${timeoutMs / 1000} seconds. Check the inbox and the spam folder`)
+      throw new Error(`The mail provider did not deliver a signed copy within ${timeoutMs / 1000} seconds. Check the inbox and the spam folder`)
     } finally {
       transport.close()
       inbox.close()
