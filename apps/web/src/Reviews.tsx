@@ -1,6 +1,5 @@
 import { ProofType, REVIEW_LIMITS, type OpidexClient, type PublishedReview, type ReviewInput } from '@opidex/protocol'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import type { Hex } from 'viem'
 import type { Wallet } from './App.tsx'
 import { describeError, formatAmount, formatDate } from './format.ts'
 
@@ -10,19 +9,19 @@ const PROOF_LABELS: Record<ProofType, string> = {
   [ProofType.OnChainPayment]: 'On-chain payment',
 }
 
-/** Loads the reviews of a business or email profile, newest first. */
-export function useReviews(client: OpidexClient, profileId: Hex) {
+/** Loads the reviews of a profile, newest first. `read` must keep its identity between renders. */
+export function useReviews(read: () => Promise<PublishedReview[]>) {
   const [reviews, setReviews] = useState<PublishedReview[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     try {
-      setReviews((await client.listReviews(profileId)).reverse())
+      setReviews((await read()).reverse())
       setLoadError(null)
     } catch (cause) {
       setLoadError(describeError(cause))
     }
-  }, [client, profileId])
+  }, [read])
 
   useEffect(() => {
     void load()

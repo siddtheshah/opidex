@@ -16,7 +16,6 @@ import {
   recordDomain,
   reportTypes,
   type AttestedPayment,
-  type EmailClaim,
   type SealedReport,
 } from '@opidex/protocol'
 import { verifyTypedData, type Address, type Hex } from 'viem'
@@ -210,22 +209,10 @@ test('HTTP maps failures to status codes', async (t) => {
   assert.deepEqual([missing.status, missing.body.error?.code], [404, 'TRANSACTION_NOT_FOUND'])
 })
 
-const COMMITMENT: Hex = `0x${'c0'.repeat(32)}`
-const claimRequest = {
-  claim: {
-    emailId: hashEmail('alex@example.com'), commitment: COMMITMENT, claimNumber: '1', anchorBlock: '0',
-    blindedEmail: `0x00${'b1'.repeat(31)}` as Hex,
-  },
-  signature: '0x1234',
-  proof: '0x5678',
-}
-
 function setupEmails(emailId = hashEmail) {
-  const relayed: { claim?: EmailClaim; opened?: Hex; released?: Hex; signature?: Hex; proof?: Hex }[] = []
+  const relayed: { opened: Hex; signature: Hex }[] = []
   const relay: EmailProfileRelay = {
     open: async (opened, signature) => { relayed.push({ opened, signature }) },
-    claim: async (claim, signature, proof) => { relayed.push({ claim, signature, proof }) },
-    release: async (released) => { relayed.push({ released }) },
   }
   const emails = new EmailProfileService({ signer, chainId, contract, emailId, relay })
   return { emails, relayed }
@@ -265,24 +252,6 @@ test('a binding connects an email ID to a fresh blinded email, and says nothing 
   )
   await assert.rejects(emails.bind({ email: 'alex' }), { code: 'INVALID_REQUEST' })
   assert.equal(relayed.length, 0)
-})
-
-test('a claim is relayed unchanged, and only when it is well formed', async () => {
-  const { emails, relayed } = setupEmails()
-  const { claim } = claimRequest
-  const malformed = [
-    { claim: { ...claim, commitment: '0x12' } }, { claim: { ...claim, claimNumber: 1 } }, { claim: { ...claim, claimNumber: '-1' } },
-    { claim: { ...claim, anchorBlock: '9'.repeat(30) } }, { claim: { ...claim, blindedEmail: undefined } }, { claim: null },
-    { signature: 'x' }, { proof: '0x123' }, { proof: undefined },
-  ]
-  for (const change of malformed) {
-    await assert.rejects(emails.claim({ ...claimRequest, ...change }), { code: 'INVALID_REQUEST' })
-  }
-  assert.equal(relayed.length, 0)
-  assert.deepEqual(await emails.claim(claimRequest), { emailId: claim.emailId })
-  assert.deepEqual(relayed, [
-    { claim: { ...claim, claimNumber: 1n, anchorBlock: 0n }, signature: claimRequest.signature, proof: claimRequest.proof },
-  ])
 })
 
 const ENVIRONMENT = environmentSalt('test')

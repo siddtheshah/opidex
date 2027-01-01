@@ -1,4 +1,4 @@
-import type { EmailClaim, ProofType, SealedReport } from '@opidex/protocol'
+import type { ProofType, SealedReport } from '@opidex/protocol'
 import type { Hex } from 'viem'
 
 export interface Merchant {
@@ -34,12 +34,10 @@ export interface ContentStore {
   store(content: Uint8Array): Promise<string>
 }
 
-/** Sends email profile transactions, so the people behind them do not appear as senders. */
+/** Opens email profiles, so that whoever creates one does not appear as the sender. */
 export interface EmailProfileRelay {
   /** Succeeds without a transaction if the profile already exists. */
   open(emailId: Hex, signature: Hex): Promise<void>
-  claim(claim: EmailClaim, signature: Hex, proof: Hex): Promise<void>
-  release(emailId: Hex, ownerHash: Hex, releaseKey: Hex): Promise<void>
 }
 
 /** Sends reports, so the side that reported a payment does not appear as the sender. */

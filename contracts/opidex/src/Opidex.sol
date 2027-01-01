@@ -65,29 +65,41 @@ contract Opidex is EIP712 {
     /// @dev `blindedEmail` hides the email behind a random value. `anchorBlock` is a recent block, see `claimCode`.
     struct EmailClaim {
         bytes32 emailId;
-        bytes32 commitment;
         uint64 claimNumber;
         uint64 anchorBlock;
         bytes32 blindedEmail;
     }
 
+    /// @dev `owner` stays after the link expires, until someone claims the email again or reviews it.
     struct EmailLink {
-        bytes32 commitment;
-        uint64 claimNumber;
+        address owner;
         uint64 expiresAt;
-        address publicOwner;
+        uint64 claimNumber;
     }
 
     /// @notice An email profile as returned by the view functions.
-    /// @dev `commitment`, `linkExpiresAt` and `publicOwner` are zero while the profile is unclaimed.
+    /// @dev `owner` and `linkExpiresAt` are zero while the profile is unclaimed.
     struct EmailProfile {
         bytes32 id;
         uint64 openedAt;
         uint64 reviewCount;
         uint64 claimCount;
-        bytes32 commitment;
+        address owner;
         uint64 linkExpiresAt;
-        address publicOwner;
+    }
+
+    /// @notice An email that a registered profile holds or has held.
+    /// @dev The first `reviewCount` reviews of the email count for the profile. `linkExpiresAt` is zero if it no longer
+    ///      holds the email.
+    struct HeldEmail {
+        bytes32 id;
+        uint64 reviewCount;
+        uint64 linkExpiresAt;
+    }
+
+    struct Holding {
+        bool known;
+        uint64 reviewsWhenLeft;
     }
 
     bytes32 private constant PAYMENT_TYPEHASH = keccak256(
@@ -126,6 +138,9 @@ contract Opidex is EIP712 {
     mapping(bytes32 entityId => Review[]) private _reviews;
     bytes32[] private _emailIds;
     mapping(bytes32 emailId => EmailLink) private _emailLinks;
+    /// @dev Every email that an owner has ever held, so that leaving one does not clear its reviews from the profile.
+    mapping(address owner => bytes32[]) private _heldEmails;
+    mapping(address owner => mapping(bytes32 emailId => Holding)) private _holdings;
 
     event ProfileRegistered(address indexed owner, string handle);
     event EntityOpened(bytes32 indexed entityId, string name);
@@ -137,9 +152,8 @@ contract Opidex is EIP712 {
         bytes32 contentHash
     );
     event EmailProfileOpened(bytes32 indexed emailId);
-    event EmailClaimed(bytes32 indexed emailId, bytes32 commitment, uint64 claimNumber, uint64 expiresAt);
-    event EmailReleased(bytes32 indexed emailId, uint64 claimNumber);
-    event EmailLinkPublished(bytes32 indexed emailId, address indexed owner);
+    event EmailClaimed(bytes32 indexed emailId, address indexed owner, uint64 claimNumber, uint64 expiresAt);
+    event EmailReleased(bytes32 indexed emailId, address indexed owner);
     /// @dev Holds the whole signed record, so anyone can replay it on another chain.
     event TransactionReported(
         bytes32 indexed reportId, uint32 indexed deadlineWeek, bool mocked, bytes sealedReport, bytes signature
@@ -162,7 +176,6 @@ contract Opidex is EIP712 {
     error PaymentAlreadyReviewed();
     error InvalidEmailProfile();
     error EmailProfileExists();
-    error InvalidEmailClaim();
     error WrongClaimNumber();
     error ClaimCodeExpired();
     error InvalidEmailProof();
@@ -241,6 +254,10 @@ contract Opidex is EIP712 {
         // Every field is a static type, so encoding the struct matches the EIP-712 field encoding.
         _requireAttested(keccak256(abi.encode(PAYMENT_TYPEHASH, payment)), signature);
 
+        // Reviews that arrive after a link has expired do not count for its last owner.
+        EmailLink storage link = _emailLinks[payment.entityId];
+        if (link.owner != address(0) && !_isActive(link)) _endLink(payment.entityId);
+
         paymentUsed[payment.paymentKey] = true;
         reviewedVolume[payment.entityId][payment.currency] += payment.amount;
         _reviews[payment.entityId].push(
@@ -296,61 +313,49 @@ contract Opidex is EIP712 {
     /// @notice The code that a claimant's email must have in its subject, as 62 hex digits after "Opidex claim ".
     /// @dev The block hash cannot be known in advance, so an email is useful only for about 256 blocks. That stops someone
     ///      with brief access to a mailbox from collecting emails for later. The code fits one proof field (248 bits).
-    function claimCode(bytes32 emailId, bytes32 commitment, uint64 claimNumber, uint64 anchorBlock)
+    function claimCode(bytes32 emailId, address owner, uint64 claimNumber, uint64 anchorBlock)
         public
         view
         returns (bytes32)
     {
         bytes32 anchor = blockhash(anchorBlock);
         if (anchor == bytes32(0)) revert ClaimCodeExpired();
-        return keccak256(abi.encode(block.chainid, address(this), emailId, commitment, claimNumber, anchor)) >> 8;
+        return keccak256(abi.encode(block.chainid, address(this), emailId, owner, claimNumber, anchor)) >> 8;
     }
 
-    /// @notice Links an email profile to a hidden owner address, opening the profile if needed.
-    /// @dev The commitment is keccak256(emailId, ownerHash, releaseLock), where ownerHash is keccak256(owner, salt) and
-    ///      releaseLock is keccak256(releaseKey). Anyone may send this. A new proof
-    ///      of control replaces the current link, so whoever controls the email account can always end an old claim.
+    /// @notice Adds an email to the caller's registered profile, with all its reviews, and opens its profile if needed.
+    /// @dev The caller has to be the owner. Otherwise anyone could add a badly reviewed email to someone else's profile.
+    ///      A new proof of control replaces the current link, so whoever controls the email account can always end an old
+    ///      claim. Reviews up to then still count for the profile that loses the email.
     /// @param signature The attestor's statement that `blindedEmail` and `emailId` belong to the same email account.
     /// @param proof Shows that a known mail provider signed an email from that account with this claim's code.
     function claimEmail(EmailClaim calldata claim, bytes calldata signature, bytes calldata proof) external {
-        if (claim.commitment == bytes32(0)) revert InvalidEmailClaim();
-        if (claim.claimNumber != _emailLinks[claim.emailId].claimNumber + 1) revert WrongClaimNumber();
-        bytes32 code = claimCode(claim.emailId, claim.commitment, claim.claimNumber, claim.anchorBlock);
+        if (bytes(handleOf[msg.sender]).length == 0) revert NotRegistered();
+        EmailLink storage link = _emailLinks[claim.emailId];
+        if (claim.claimNumber != link.claimNumber + 1) revert WrongClaimNumber();
+        bytes32 code = claimCode(claim.emailId, msg.sender, claim.claimNumber, claim.anchorBlock);
         _requireAttested(keccak256(abi.encode(EMAIL_BINDING_TYPEHASH, claim.emailId, claim.blindedEmail)), signature);
         _requireEmailProof(claim.blindedEmail, code, proof);
 
         if (_profiles[claim.emailId].openedAt == 0) _openEmailProfile(claim.emailId);
+        if (link.owner != address(0) && link.owner != msg.sender) _endLink(claim.emailId);
+        Holding storage holding = _holdings[msg.sender][claim.emailId];
+        if (!holding.known) {
+            holding.known = true;
+            _heldEmails[msg.sender].push(claim.emailId);
+        }
         uint64 expiresAt = uint64(block.timestamp) + EMAIL_LINK_LIFETIME;
-        _emailLinks[claim.emailId] = EmailLink({
-            commitment: claim.commitment,
-            claimNumber: claim.claimNumber,
-            expiresAt: expiresAt,
-            publicOwner: address(0)
-        });
-        emit EmailClaimed(claim.emailId, claim.commitment, claim.claimNumber, expiresAt);
+        _emailLinks[claim.emailId] = EmailLink(msg.sender, expiresAt, claim.claimNumber);
+        emit EmailClaimed(claim.emailId, msg.sender, claim.claimNumber, expiresAt);
     }
 
-    /// @notice Ends a link. The profile becomes unclaimed again and keeps its reviews.
-    /// @param ownerHash keccak256(owner, salt). It hides the address, so a relay can send this.
-    /// @param releaseKey Known only to the owner, even after they publish the link.
-    function releaseEmail(bytes32 emailId, bytes32 ownerHash, bytes32 releaseKey) external {
-        EmailLink storage link = _activeLink(emailId);
-        if (_commitment(emailId, ownerHash, keccak256(abi.encode(releaseKey))) != link.commitment) revert WrongEmailOwner();
-        uint64 claimNumber = link.claimNumber;
-        // The number is kept, so an email from before the release cannot be used again.
-        _emailLinks[emailId] = EmailLink(bytes32(0), claimNumber, 0, address(0));
-        emit EmailReleased(emailId, claimNumber);
-    }
-
-    /// @notice Shows that the calling address owns this email profile, until the link ends. The event stays public forever.
-    /// @param releaseLock Shown instead of the release key, so readers of this transaction cannot release the link.
-    function publishEmailLink(bytes32 emailId, bytes32 salt, bytes32 releaseLock) external {
-        if (bytes(handleOf[msg.sender]).length == 0) revert NotRegistered();
-        EmailLink storage link = _activeLink(emailId);
-        bytes32 ownerHash = keccak256(abi.encode(msg.sender, salt));
-        if (_commitment(emailId, ownerHash, releaseLock) != link.commitment) revert WrongEmailOwner();
-        link.publicOwner = msg.sender;
-        emit EmailLinkPublished(emailId, msg.sender);
+    /// @notice Takes an email off the caller's profile. Its reviews so far stay on both, and later ones count only for the email.
+    function releaseEmail(bytes32 emailId) external {
+        EmailLink storage link = _emailLinks[emailId];
+        if (!_isActive(link)) revert EmailNotClaimed();
+        if (link.owner != msg.sender) revert WrongEmailOwner();
+        _endLink(emailId);
+        emit EmailReleased(emailId, msg.sender);
     }
 
     /// @notice Returns an email profile. `openedAt` is zero when no profile exists.
@@ -363,18 +368,37 @@ contract Opidex is EIP712 {
         profile.reviewCount = uint64(_reviews[emailId].length);
         profile.claimCount = link.claimNumber;
         if (_isActive(link)) {
-            profile.commitment = link.commitment;
+            profile.owner = link.owner;
             profile.linkExpiresAt = link.expiresAt;
-            profile.publicOwner = link.publicOwner;
         }
     }
 
-    /// @notice Lists email profiles in the order they were opened, so owners can find their own links.
+    /// @notice Lists email profiles in the order they were opened.
     function listEmailProfiles(uint256 offset, uint256 limit) external view returns (EmailProfile[] memory page) {
         uint256 size = _pageSize(_emailIds.length, offset, limit);
         page = new EmailProfile[](size);
         for (uint256 i = 0; i < size; ++i) {
             page[i] = getEmailProfile(_emailIds[offset + i]);
+        }
+    }
+
+    /// @notice Lists every email that a registered profile holds or has held, in the order of its first claims.
+    /// @dev Together, their counted reviews are the reviews of the profile. No review appears twice.
+    function listHeldEmails(address owner, uint256 offset, uint256 limit) external view returns (HeldEmail[] memory page) {
+        bytes32[] storage held = _heldEmails[owner];
+        uint256 size = _pageSize(held.length, offset, limit);
+        page = new HeldEmail[](size);
+        for (uint256 i = 0; i < size; ++i) {
+            bytes32 emailId = held[offset + i];
+            EmailLink storage link = _emailLinks[emailId];
+            page[i] = HeldEmail({
+                id: emailId,
+                // An expired link that has not been ended has had no review since it expired.
+                reviewCount: link.owner == owner
+                    ? uint64(_reviews[emailId].length)
+                    : _holdings[owner][emailId].reviewsWhenLeft,
+                linkExpiresAt: link.owner == owner && _isActive(link) ? link.expiresAt : 0
+            });
         }
     }
 
@@ -424,17 +448,16 @@ contract Opidex is EIP712 {
         }
     }
 
-    function _activeLink(bytes32 emailId) private view returns (EmailLink storage link) {
-        link = _emailLinks[emailId];
-        if (!_isActive(link)) revert EmailNotClaimed();
+    /// @dev Fixes how many reviews the last owner keeps. The claim number stays, so an old email cannot be used again.
+    function _endLink(bytes32 emailId) private {
+        EmailLink storage link = _emailLinks[emailId];
+        _holdings[link.owner][emailId].reviewsWhenLeft = uint64(_reviews[emailId].length);
+        link.owner = address(0);
+        link.expiresAt = 0;
     }
 
     function _isActive(EmailLink storage link) private view returns (bool) {
-        return link.commitment != bytes32(0) && block.timestamp < link.expiresAt;
-    }
-
-    function _commitment(bytes32 emailId, bytes32 ownerHash, bytes32 releaseLock) private pure returns (bytes32) {
-        return keccak256(abi.encode(emailId, ownerHash, releaseLock));
+        return link.owner != address(0) && block.timestamp < link.expiresAt;
     }
 
     function _pageSize(uint256 total, uint256 offset, uint256 limit) private pure returns (uint256) {

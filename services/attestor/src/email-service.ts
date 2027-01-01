@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto'
-import { AttestorError, attestationDomain, attestationTypes, blindEmail, type EmailBinding } from '@opidex/protocol'
-import { bytesToHex, isHex, type Address, type Hex, type LocalAccount } from 'viem'
+import { attestationDomain, attestationTypes, blindEmail, type EmailBinding } from '@opidex/protocol'
+import { bytesToHex, type Address, type Hex, type LocalAccount } from 'viem'
 import type { EmailHasher } from './email-hasher.ts'
-import { requireBytes32, requireEmail, requireObject } from './requests.ts'
+import { requireEmail, requireObject } from './requests.ts'
 import type { EmailProfileRelay } from './types.ts'
 
 export interface EmailProfileOptions {
@@ -13,7 +13,7 @@ export interface EmailProfileOptions {
   relay: EmailProfileRelay
 }
 
-/** Opens and claims profiles for email accounts. Emails are never stored, logged or put on-chain. */
+/** Opens profiles for email accounts, and helps to claim them. Emails are never stored, logged or put on-chain. */
 export class EmailProfileService {
   readonly #signer: LocalAccount
   readonly #domain: ReturnType<typeof attestationDomain>
@@ -62,43 +62,4 @@ export class EmailProfileService {
     return { emailId, email, blinding, blindedEmail, signature }
   }
 
-  /** Relays a claim. The contract checks the proof, and the attestor sees neither the message nor the claimant. */
-  async claim(input: unknown): Promise<{ emailId: Hex }> {
-    const body = requireObject(input)
-    const claim = requireObject(body.claim)
-    const emailId = requireBytes32(claim.emailId, 'emailId')
-    await this.#relay.claim(
-      {
-        emailId,
-        commitment: requireBytes32(claim.commitment, 'commitment'),
-        claimNumber: requireInteger(claim.claimNumber, 'claimNumber'),
-        anchorBlock: requireInteger(claim.anchorBlock, 'anchorBlock'),
-        blindedEmail: requireBytes32(claim.blindedEmail, 'blindedEmail'),
-      },
-      requireHex(body.signature, 'signature'),
-      requireHex(body.proof, 'proof'),
-    )
-    return { emailId }
-  }
-
-  /** Ends a claim. The contract checks the release key, so this needs no attestation. */
-  async release(input: unknown): Promise<{ emailId: Hex }> {
-    const body = requireObject(input)
-    const emailId = requireBytes32(body.emailId, 'emailId')
-    const ownerHash = requireBytes32(body.ownerHash, 'ownerHash')
-    await this.#relay.release(emailId, ownerHash, requireBytes32(body.releaseKey, 'releaseKey'))
-    return { emailId }
-  }
-}
-
-function requireInteger(value: unknown, field: string): bigint {
-  if (typeof value !== 'string' || !/^(0|[1-9]\d{0,17})$/.test(value)) {
-    throw new AttestorError('INVALID_REQUEST', `${field} must be a decimal string`)
-  }
-  return BigInt(value)
-}
-
-function requireHex(value: unknown, field: string): Hex {
-  if (!isHex(value) || value.length % 2) throw new AttestorError('INVALID_REQUEST', `${field} must be hex bytes`)
-  return value
 }

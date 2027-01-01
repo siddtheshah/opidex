@@ -43,18 +43,18 @@ Open the URL Vite prints, register a profile, choose **Northwind Movers**, and s
 
 ## Email profiles
 
-A profile can also belong to an email account. Anyone can create one for any email account, and it stays unclaimed until someone proves that they control the mailbox. One registered profile can claim several email accounts.
+A profile can also belong to an email account. Anyone can create one for any email account, and it stays unclaimed until someone proves that they control the mailbox. One registered profile can claim several email accounts. Each one brings its reviews, and looking up any of them leads to the same profile with all of them.
 
 Reviews belong to the profile. A customer can complain about someone who has never joined, which creates the unclaimed profile, and whoever claims it later takes over its complaints.
 
-The chain stores a keyed hash instead of the email, and hides which registered profile holds it unless the owner makes that public. See [ADR 0008](contracts/opidex/adrs/0008-email-profiles.md) for the design.
+The chain stores a keyed hash instead of the email. It shows which registered profile holds it, so anyone who knows two emails of one profile can see that they belong together. See [ADR 0008](contracts/opidex/adrs/0008-email-profiles.md) and [ADR 0012](contracts/opidex/adrs/0012-profiles-with-several-emails.md) for the design.
 
 ### How an email account is claimed
 
 1. The app shows a subject line that names the claim. The owner sends a message with it from the email account.
 2. The mail provider signs the message, as providers do for all outgoing mail (DKIM).
 3. The browser turns the signed message into a zero-knowledge proof, in the style of [ZK Email](https://zk.email). The message never leaves the device.
-4. A relay submits the proof. The contract checks it and records the claim, without learning the email or its owner.
+4. The owner's address submits the proof. The contract checks it and adds the email to their profile, without learning the email.
 
 On localnet, a small mail server plays the part of the mail providers. Try `alex@example.com` with the mailbox password `mock-alex`. The signatures and proofs are real, but messages from real providers do not work yet. See [ADR 0010](contracts/opidex/adrs/0010-email-proofs.md).
 
@@ -69,7 +69,7 @@ Reports work from the client library on localnet: see `reportTransaction` and `f
 | Package | Path | Purpose |
 | --- | --- | --- |
 | `@opidex/web` | [`apps/web`](apps/web) | React app for profiles, email claims and reviews |
-| `@opidex/attestor` | [`services/attestor`](services/attestor) | Checks payments, signs records, and relays text to Arweave, and email claims and payment reports to Ethereum |
+| `@opidex/attestor` | [`services/attestor`](services/attestor) | Checks payments, signs records, and relays text to Arweave, and new email profiles and payment reports to Ethereum |
 | `@opidex/protocol` | [`packages/protocol`](packages/protocol) | Shared types, hashing, review format and client |
 | `@opidex/email-proof` | [`packages/email-proof`](packages/email-proof) | Circuit and prover for signed emails |
 | `@opidex/contracts` | [`contracts/opidex`](contracts/opidex) | Solidity contract and [design decisions](contracts/opidex/adrs/README.md) |

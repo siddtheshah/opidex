@@ -42,10 +42,9 @@ export async function runEmailTest({ email, signingKeys, sendToSelf, arweaveDire
     log('✓ Refused an altered message, and the same message for another claim')
 
     const started = Date.now()
-    const claimed = await client.claimEmail(draft, message, prove)
-    if (claimed.id !== unclaimed.id || !claimed.claim) throw new Error('The claim did not reach the unclaimed profile')
-    const owned = await client.listClaimedEmails(owner)
-    if (owned.length !== 1 || owned[0]!.id !== unclaimed.id) throw new Error('The owner does not hold the claimed email')
+    await client.claimEmail(owner, draft, message, prove)
+    const profile = await client.getClaimedProfile(owner)
+    if (profile?.emails.length !== 1 || profile.emails[0]!.id !== unclaimed.id) throw new Error('The owner does not hold the claimed email')
     log(`✓ The contract accepted the proof, and the owner now holds the profile (${Math.round((Date.now() - started) / 1000)} seconds)`)
   } finally {
     await prover?.stop()

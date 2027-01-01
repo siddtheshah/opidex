@@ -20,8 +20,6 @@ export function createAttestorServer(
     '/v1/emails/lookup': (body) => emails.lookUp(body),
     '/v1/emails/open': (body) => emails.open(body),
     '/v1/emails/bind': (body) => emails.bind(body),
-    '/v1/emails/claim': (body) => emails.claim(body),
-    '/v1/emails/release': (body) => emails.release(body),
   }
 
   const handle = async (request: IncomingMessage): Promise<{ status: number; body: unknown }> => {

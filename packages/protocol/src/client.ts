@@ -2,9 +2,7 @@ import {
   createPublicClient,
   createWalletClient,
   http,
-  keccak256,
   zeroAddress,
-  zeroHash,
   type Address,
   type Hex,
   type PublicClient,
@@ -20,12 +18,8 @@ import {
 } from './attestation.ts'
 import {
   CLAIM_SUBJECT,
-  emailLinkKeys,
-  emailLinkSecretMessage,
   type EmailBinding,
   type EmailClaim,
-  type EmailClaimJson,
-  type EmailLinkKeys,
   type SigningKey,
 } from './email.ts'
 import { AttestorError, type AttestorErrorCode } from './errors.ts'
@@ -64,6 +58,7 @@ export interface PublishedReview {
   amount: bigint
   currency: string
   paidAt: number
+  submittedAt: number
   proofType: ProofType
   arweaveTxId: string
   document: ReviewDocument | null
@@ -76,15 +71,21 @@ export interface EmailProfile {
   reviewCount: number
   /** Number of claims so far. It stays when a claim ends. */
   claimCount: bigint
-  /** Null while nobody holds the profile. */
-  claim: EmailProfileClaim | null
+  /** Null while the email account is unclaimed. */
+  claim: { owner: Owner; expiresAt: number } | null
 }
 
-export interface EmailProfileClaim {
-  commitment: Hex
-  expiresAt: number
-  /** The profile behind the claim, if its owner chose to be public. */
-  publicOwner: { address: Address; handle: string } | null
+/** Whoever registered a profile: its address and its handle. */
+export interface Owner {
+  address: Address
+  handle: string
+}
+
+/** A registered profile with the emails it holds. It has one set of reviews, whichever email they were written about. */
+export interface ClaimedProfile extends Owner {
+  /** Includes reviews of emails that it no longer holds, from before it lost them. */
+  reviewCount: number
+  emails: { id: Hex; reviewCount: number; expiresAt: number }[]
 }
 
 /** A claim that waits for its message. The claimant sends one with exactly this subject from the email account. */
@@ -143,7 +144,6 @@ export class OpidexClient {
   readonly #attestorUrl: string
   readonly #public: PublicClient
   readonly #contentTimeoutMs: number
-  readonly #linkSecrets = new Map<Address, Promise<Hex>>()
 
   constructor(deployment: Deployment, attestorUrl: string, contentTimeoutMs = CONTENT_TIMEOUT_MS) {
     this.deployment = deployment
@@ -213,6 +213,7 @@ export class OpidexClient {
     )
   }
 
+  /** Lists the reviews of one business or one email, oldest first. */
   async listReviews(entityId: Hex): Promise<PublishedReview[]> {
     if (!isBytes32(entityId)) throw new Error('entityId must be a lowercase 32-byte hex value')
     const reviews: PublishedReview[] = []
@@ -236,6 +237,7 @@ export class OpidexClient {
           amount: review.amount,
           currency: decodeCurrency(review.currency),
           paidAt: Number(review.paidAt),
+          submittedAt: Number(review.submittedAt),
           proofType: review.proofType as ProofType,
           arweaveTxId,
           ...stored,
@@ -392,7 +394,10 @@ export class OpidexClient {
   /** Opens an unclaimed profile through the relay, so nothing public shows who created it. */
   async createEmailProfile(email: string): Promise<EmailProfile> {
     const { emailId } = await this.#post<{ emailId: Hex }>('/v1/emails/open', { email })
-    const profile = await this.#readBack(emailId)
+    // A failed read must not look like a failed change, or people would repeat it.
+    const profile = await this.getEmailProfile(emailId).catch((cause: unknown) => {
+      throw new Error('The profile was created, but could not be read. Reload the page to check it.', { cause })
+    })
     if (!profile) throw new Error('The relay did not create the profile')
     return profile
   }
@@ -405,131 +410,95 @@ export class OpidexClient {
     const claimNumber = (profile?.claimCount ?? 0n) + 1n
     // A call that runs on the latest block can read only the hashes of the ones before it.
     const anchorBlock = latestBlock - 1n
-    const { commitment } = await this.#linkKeys(address, emailId, claimNumber)
     const claimCode = await this.#public.readContract({
       ...this.#contract,
       functionName: 'claimCode',
-      args: [emailId, commitment, claimNumber, anchorBlock],
+      args: [emailId, address, claimNumber, anchorBlock],
     })
     return {
       ...binding,
       subject: CLAIM_SUBJECT + claimCode.slice(4),
       claimCode,
-      claim: { emailId, commitment, claimNumber, anchorBlock, blindedEmail: binding.blindedEmail },
+      claim: { emailId, claimNumber, anchorBlock, blindedEmail: binding.blindedEmail },
     }
   }
 
   /**
-   * Links an email account to the registered profile that prepared the claim. One profile can hold several. The link
-   * is hidden: the relay sends it, and neither the chain nor the attestor sees the address or the message. It replaces
-   * any earlier claim on the email account.
+   * Adds an email account, with all its reviews, to the registered profile that prepared the claim. One profile can hold
+   * several. Everyone can see that they belong together. It replaces any earlier claim on the email account.
    */
-  async claimEmail(draft: EmailClaimDraft, message: string, prove: ProveEmail): Promise<EmailProfile> {
-    const { claim, signature } = draft
+  async claimEmail(address: Address, draft: EmailClaimDraft, message: string, prove: ProveEmail): Promise<void> {
     const proof = await prove(message, draft)
-    const json: EmailClaimJson = {
-      ...claim,
-      claimNumber: claim.claimNumber.toString(),
-      anchorBlock: claim.anchorBlock.toString(),
-    }
-    await this.#post('/v1/emails/claim', { claim: json, signature, proof })
-    const claimed = await this.#readBack(claim.emailId)
-    if (claimed?.claim?.commitment !== claim.commitment) throw new Error('The relay did not record this claim')
-    return claimed
-  }
-
-  /** Finds the emails that an address has claimed by recomputing each hidden link, so nothing has to be stored on the device. */
-  async listClaimedEmails(address: Address): Promise<EmailProfile[]> {
-    const claimed: EmailProfile[] = []
-    for (const profile of await this.listEmailProfiles()) {
-      if (!profile.claim) continue
-      const { commitment } = await this.#linkKeys(address, profile.id, profile.claimCount)
-      if (commitment === profile.claim.commitment) claimed.push(profile)
-    }
-    return claimed
-  }
-
-  /** Lists the email profiles that an address has chosen to show under its handle. */
-  async listPublicEmails(owner: Address): Promise<EmailProfile[]> {
-    return (await this.listEmailProfiles()).filter(({ claim }) => claim?.publicOwner?.address === owner)
-  }
-
-  /** Ends the claim held by an address. The email profile and its reviews stay, and it can be claimed again. */
-  async releaseEmail(address: Address, emailId: Hex): Promise<void> {
-    const { claimCount } = await this.#requireEmailProfile(emailId)
-    const { ownerHash, releaseKey } = await this.#linkKeys(address, emailId, claimCount)
-    await this.#post('/v1/emails/release', { emailId, ownerHash, releaseKey })
-    const released = await this.#readBack(emailId)
-    if (released?.claimCount === claimCount && released.claim) throw new Error('The relay did not release this email')
-  }
-
-  /** Shows publicly that the address owns this email profile. The record of it is permanent. */
-  async publishEmailLink(address: Address, emailId: Hex): Promise<void> {
-    const { claimCount } = await this.#requireEmailProfile(emailId)
-    const { salt, releaseLock } = await this.#linkKeys(address, emailId, claimCount)
     await this.#send(address, () =>
       this.#public.simulateContract({
         ...this.#contract,
         account: address,
-        functionName: 'publishEmailLink',
-        args: [emailId, salt, releaseLock],
+        functionName: 'claimEmail',
+        args: [draft.claim, draft.signature, proof],
       }),
     )
   }
 
-  async #requireEmailProfile(emailId: Hex): Promise<EmailProfile> {
-    const profile = await this.getEmailProfile(emailId)
-    if (!profile) throw new Error('This email has no profile')
-    return profile
+  /** Takes an email off a profile. Its reviews so far count for both, and the email can be claimed again. */
+  async releaseEmail(address: Address, emailId: Hex): Promise<void> {
+    await this.#send(address, () =>
+      this.#public.simulateContract({
+        ...this.#contract,
+        account: address,
+        functionName: 'releaseEmail',
+        args: [emailId],
+      }),
+    )
   }
 
-  /** Checks what the relay did. A failed read must not look like a failed change, or people would repeat it. */
-  #readBack(emailId: Hex): Promise<EmailProfile | null> {
-    return this.getEmailProfile(emailId).catch((cause: unknown) => {
-      throw new Error('Your change was sent, but could not be confirmed. Reload the page to check it.', { cause })
-    })
+  /** Returns null when the address has no registered profile. */
+  async getClaimedProfile(address: Address): Promise<ClaimedProfile | null> {
+    const [handle, held] = await Promise.all([this.handleOf(address), this.#listHeldEmails(address)])
+    if (!handle) return null
+    return {
+      address,
+      handle,
+      reviewCount: held.reduce((sum, { reviewCount }) => sum + reviewCount, 0),
+      emails: held.filter(({ expiresAt }) => expiresAt > 0),
+    }
   }
 
-  async #linkKeys(address: Address, emailId: Hex, claimNumber: bigint): Promise<EmailLinkKeys> {
-    return emailLinkKeys(await this.#linkSecret(address), address, emailId, claimNumber)
+  /** Lists every review that counts for a registered profile, whichever of its emails it was written about, oldest first. */
+  async listProfileReviews(address: Address): Promise<PublishedReview[]> {
+    const held = (await this.#listHeldEmails(address)).filter(({ reviewCount }) => reviewCount > 0)
+    const reviews = await Promise.all(held.map(async ({ id, reviewCount }) => (await this.listReviews(id)).slice(0, reviewCount)))
+    return reviews.flat().sort((a, b) => a.submittedAt - b.submittedAt)
   }
 
-  /** Derived from a wallet signature, so the same wallet recovers its hidden links on any device. */
-  #linkSecret(address: Address): Promise<Hex> {
-    const known = this.#linkSecrets.get(address)
-    if (known) return known
-    const { chainId, contract } = this.deployment
-    const secret = createWalletClient({ account: address, transport: http(this.deployment.rpcUrl) })
-      .signMessage({ message: emailLinkSecretMessage(chainId, contract) })
-      .then((signature) => keccak256(signature))
-    this.#linkSecrets.set(address, secret)
-    // A rejected signature request must not block the next attempt.
-    secret.catch(() => this.#linkSecrets.delete(address))
-    return secret
+  async #listHeldEmails(address: Address): Promise<ClaimedProfile['emails']> {
+    const held: ClaimedProfile['emails'] = []
+    for (;;) {
+      const page = await this.#public.readContract({
+        ...this.#contract,
+        functionName: 'listHeldEmails',
+        args: [address, BigInt(held.length), BigInt(PAGE_SIZE)],
+      })
+      held.push(...page.map(({ id, reviewCount, linkExpiresAt }) => ({
+        id, reviewCount: Number(reviewCount), expiresAt: Number(linkExpiresAt),
+      })))
+      if (page.length < PAGE_SIZE) return held
+    }
   }
 
   async #toEmailProfile(profile: {
     id: Hex
     reviewCount: bigint
     claimCount: bigint
-    commitment: Hex
+    owner: Address
     linkExpiresAt: bigint
-    publicOwner: Address
   }): Promise<EmailProfile> {
-    const { id, claimCount, commitment, publicOwner } = profile
-    const handle = publicOwner === zeroAddress ? null : await this.handleOf(publicOwner)
+    const { id, claimCount, owner } = profile
+    const handle = owner === zeroAddress ? null : await this.handleOf(owner)
     return {
       id,
       reviewCount: Number(profile.reviewCount),
       claimCount,
-      claim:
-        commitment === zeroHash
-          ? null
-          : {
-              commitment,
-              expiresAt: Number(profile.linkExpiresAt),
-              publicOwner: handle ? { address: publicOwner, handle } : null,
-            },
+      claim: handle ? { owner: { address: owner, handle }, expiresAt: Number(profile.linkExpiresAt) } : null,
     }
   }
 

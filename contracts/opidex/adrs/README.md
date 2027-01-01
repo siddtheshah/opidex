@@ -13,6 +13,7 @@
 | [0009](0009-chains-and-continuity.md) | Base first, mirrored chains and continuity | Proposed | 2027-01-01 |
 | [0010](0010-email-proofs.md) | Proving control of an email account | Proposed, built for localnet | 2026-12-31 |
 | [0011](0011-reporting-on-localnet.md) | Encrypted transaction reports on localnet | Proposed, built for localnet | 2027-01-01 |
+| [0012](0012-profiles-with-several-emails.md) | One profile with several emails | Proposed, built for localnet, replaces parts of 0008 and 0010 | 2027-01-01 |
 
 When a later record replaces only part of an earlier one, the replaced part is marked there and the rest still applies.
 
