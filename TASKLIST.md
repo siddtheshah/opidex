@@ -57,7 +57,7 @@ These need a human answer. Tasks that depend on one name it.
 
 ### Email proof beyond localnet
 
-- [ ] Try email proofs with real mail providers: load their DKIM keys, check the header length, the sender formats and that they sign with relaxed headers, and test messages that users send to themselves.
+- [ ] [Claimed: Claude-Profiles | Deadline: 2027-01-03T18:00:00Z] Try email proofs with real mail providers: load their DKIM keys, check the header length, the sender formats and that they sign with relaxed headers, and test messages that users send to themselves.
 - [ ] Get an independent audit of the email proof circuit, and drop the patch to noir-bignum once a release supports Noir 1.x.
 - [ ] Monitor the signing keys of Stripe and the main mail providers in DNS, and publish a dated history. Start early, to learn how often they change. Check whether `stripe.com` uses DNSSEC.
 - [ ] Build the registry of email signing keys, managed by Opidex, with a 7-day delay, blocking, suspension and takeover. Claims must read it instead of the key list fixed at deployment. Test that no change affects an existing review. *Needs: Key watchers.*
