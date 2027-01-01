@@ -46,7 +46,7 @@ A [transaction report](0011-reporting-on-localnet.md) names profile IDs of email
 
 ### What a real Gmail message showed
 
-Tested on 2027-01-01 with `npm run localnet:email-test`. This answers part of blocker 1 in ADR 0010.
+Tested on 2027-01-01 with `npm run localnet:email-test`. The contract accepted a claim made with a real message. This answers blocker 1 of ADR 0010 for Gmail only.
 
 - Gmail signs with RSA-2048 and relaxed headers. The signed headers of a short message are 667 bytes, and the limit is 1,024.
 - Gmail does not sign a message in the sender's own inbox. A claimant has to send it to another mailbox and use the copy from there, or the copy in the failure notice of an address that cannot receive mail.
