@@ -1,22 +1,24 @@
 import { parseSignedMessage, EmailProver } from '@opidex/email-proof'
 import { loadProvingPoints } from '@opidex/email-proof/points'
-import type { ProveEmail, SigningKey } from '@opidex/protocol'
+import type { ProveEmail } from '@opidex/protocol'
 import type { Address } from 'viem'
-import type { SendSigned } from './real-mail.ts'
+import type { EmailProvider, Log, MailAccount } from './email-providers/provider.ts'
 import { freePort, startLocalnet } from './stack.ts'
 
 export interface EmailTestOptions {
-  email: string
-  signingKeys: readonly SigningKey[]
-  sendSigned: SendSigned
+  provider: EmailProvider
+  account: MailAccount
   arweaveDirectory: string
   /** Keeps the original, to look into a failure. */
   saveMessage?: (message: string) => Promise<void>
-  log: (line: string) => void
+  log: Log
 }
 
 /** Claims a profile on a new localnet with a message from a real mailbox. Never logs the email. */
-export async function runEmailTest({ email, signingKeys, sendSigned, arweaveDirectory, saveMessage, log }: EmailTestOptions): Promise<void> {
+export async function runEmailTest({ provider, account, arweaveDirectory, saveMessage, log }: EmailTestOptions): Promise<void> {
+  const { email } = account
+  const signingKeys = await provider.signingKeys(email.split('@')[1]!)
+  log(`✓ Read ${signingKeys.length} signing key${signingKeys.length === 1 ? '' : 's'} of ${provider.name}`)
   const localnet = await startLocalnet({
     rpcPort: 0, arweavePort: await freePort(), attestorPort: 0, mailPort: 0, arweaveDirectory, signingKeys,
     transactions: [{
@@ -36,8 +38,8 @@ export async function runEmailTest({ email, signingKeys, sendSigned, arweaveDire
     log('✓ A stranger complained about a mocked payment, which created an unclaimed profile for the email')
 
     const [draft, other] = await Promise.all([client.prepareEmailClaim(owner, email), client.prepareEmailClaim(stranger, email)])
-    log('  Sending the claim message to the mailbox itself and to an address that cannot receive it')
-    const message = await sendSigned(draft.subject)
+    log('  Sending the claim message and waiting for a signed copy')
+    const message = await provider.sendSigned(account, draft.subject, log)
     await saveMessage?.(message)
     const signed = parseSignedMessage(message)
     log(`✓ Got the message with the provider's signature. Its signed part has ${signed.header.length} bytes, and the limit is 1024`)

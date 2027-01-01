@@ -60,7 +60,7 @@ These need a human answer. Tasks that depend on one name it.
 ### Email proof beyond localnet
 
 - [x] [Completed: Claude-Profiles] Claim a profile on localnet with a message from a real Gmail account, using `npm run localnet:email-test`. Gmail does not sign the sender's own copy. See [ADR 0012](contracts/opidex/adrs/0012-profiles-with-several-emails.md#what-a-real-gmail-message-showed).
-- [ ] Try email proofs with the other main mail providers, such as Outlook.com, Proton Mail, Yahoo and iCloud: load their DKIM keys, and check the header length, the sender formats and that they sign with relaxed headers.
+- [ ] Try email proofs with the other main mail providers, each as an `EmailProvider` in `scripts/localnet/email-providers`, such as Outlook.com, Proton Mail, Yahoo and iCloud: load their DKIM keys, and check the header length, the sender formats and that they sign with relaxed headers.
 - [ ] Get an independent audit of the email proof circuit, and drop the patch to noir-bignum once a release supports Noir 1.x.
 - [ ] Monitor the signing keys of Stripe and the main mail providers in DNS, and publish a dated history. Start early, to learn how often they change. Check whether `stripe.com` uses DNSSEC.
 - [ ] Build the registry of email signing keys, managed by Opidex, with a 7-day delay, blocking, suspension and takeover. Claims must read it instead of the key list fixed at deployment. Test that no change affects an existing review. *Needs: Key watchers.*

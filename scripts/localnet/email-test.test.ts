@@ -4,9 +4,12 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { returnedMessage, signingKeyName } from './email-providers/app-password.ts'
+import { readSigningKeys } from './email-providers/dns-keys.ts'
+import { emailProviderFor } from './email-providers/index.ts'
+import type { EmailProvider } from './email-providers/provider.ts'
 import { runEmailTest } from './email-test.ts'
 import { LocalMail } from './mail.ts'
-import { readSigningKeys, returnedMessage, signingKeyName } from './real-mail.ts'
 
 const record = (bits: number) => {
   const { publicKey } = generateKeyPairSync('rsa', { modulusLength: bits })
@@ -48,21 +51,28 @@ test('a failure notice gives back the message inside it', () => {
   assert.equal(signingKeyName('X-Google-DKIM-Signature: v=1; s=2026; b=x\r\nFrom: a\r\n\r\nDKIM-Signature: s=1'), null)
 })
 
-test('the real email test claims a profile, and its output never names the email', async (t) => {
+test('a provider is found by its domain', () => {
+  assert.equal(emailProviderFor('gmail.com').name, 'Gmail')
+  assert.throws(() => emailProviderFor('mail.example'), { message: 'No mail provider for mail.example yet. Supported: Gmail' })
+})
+
+test('the real email test claims a profile through any provider, and its output never names the email', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'opidex-email-test-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
-  const email = 'burner@mail.example'
-  const provider = await LocalMail.start([{ email, password: '' }])
-  const lines: string[] = []
-  const options = {
-    email, signingKeys: provider.signingKeys, arweaveDirectory: join(directory, 'arweave'), log: (line: string) => lines.push(line),
+  const account = { email: 'burner@mail.example', password: '' }
+  const mail = await LocalMail.start([account])
+  const provider: EmailProvider = {
+    name: 'Local mail',
+    domains: ['mail.example'],
+    signingKeys: async () => mail.signingKeys,
+    sendSigned: ({ email }, subject) => mail.sign(email, { subject }),
   }
-  await runEmailTest({ ...options, sendSigned: (subject) => provider.sign(email, { subject }) })
+  const lines: string[] = []
+  const options = { account, arweaveDirectory: join(directory, 'arweave'), log: (line: string) => lines.push(line) }
+  await runEmailTest({ ...options, provider })
   assert.match(lines.at(-2)!, /^✓ The contract accepted the proof/)
   assert.match(lines.at(-1)!, /^✓ Refused an altered message/)
   assert.ok(!lines.join().includes('burner'))
-  await assert.rejects(
-    runEmailTest({ ...options, sendSigned: async (subject) => `From: ${email}\r\nSubject: ${subject}\r\n\r\nNot signed` }),
-    /no signature from its mail provider/,
-  )
+  const unsigned = async ({ email }: { email: string }, subject: string) => `From: ${email}\r\nSubject: ${subject}\r\n\r\nNot signed`
+  await assert.rejects(runEmailTest({ ...options, provider: { ...provider, sendSigned: unsigned } }), /no signature from its mail provider/)
 })

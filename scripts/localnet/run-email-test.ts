@@ -2,7 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { normalizeEmail } from '@opidex/protocol'
 import { runEmailTest } from './email-test.ts'
-import { connectMailbox, MAIL_PROVIDERS, readSigningKeys } from './real-mail.ts'
+import { emailProviderFor } from './email-providers/index.ts'
 
 const directory = fileURLToPath(new URL('../../.localnet/email-test', import.meta.url))
 
@@ -16,17 +16,9 @@ try {
     throw new Error('Copy .env.email.example to .env.email, and fill in the mailbox and its app password')
   }
   const email = normalizeEmail(OPIDEX_TEST_EMAIL)
-  const domain = email.split('@')[1]!
-  const provider = MAIL_PROVIDERS[domain]
-  if (!provider) throw new Error(`This test supports ${Object.keys(MAIL_PROVIDERS).join(', ')}, not ${domain}`)
-
-  const signingKeys = await readSigningKeys(domain, provider.selectors)
-  console.log(`✓ Read ${signingKeys.length} signing key${signingKeys.length === 1 ? '' : 's'} of ${domain} from DNS`)
   await runEmailTest({
-    email,
-    signingKeys,
-    // Google shows app passwords in groups of four, and the spaces are not part of them.
-    sendSigned: connectMailbox({ email, password: OPIDEX_TEST_EMAIL_PASSWORD.replace(/\s/g, '') }, provider, console.log),
+    provider: emailProviderFor(email.split('@')[1]!),
+    account: { email, password: OPIDEX_TEST_EMAIL_PASSWORD },
     arweaveDirectory: `${directory}/arweave`,
     saveMessage: async (message) => {
       await mkdir(directory, { recursive: true })

@@ -81,6 +81,8 @@ npm run localnet:email-test
 
 The output never shows the email. The original message is kept in `.localnet/email-test/message.eml`, which git also ignores. Delete the app password when you no longer need it.
 
+Gmail is the only provider so far. To add another, implement [`EmailProvider`](scripts/localnet/email-providers/provider.ts) next to `gmail.ts` and list it in `index.ts`. If it allows app passwords, that takes only its settings.
+
 ## Browser tests
 
 ```bash
