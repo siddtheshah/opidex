@@ -10,6 +10,7 @@
 | [0006](0006-privacy-and-anonymity.md) | Privacy and anonymity | Proposed | 2026-12-30 |
 | [0007](0007-transaction-reports.md) | Transaction reports | Proposed | 2026-12-30 |
 | [0008](0008-email-profiles.md) | Email profiles and claiming | Proposed, built for localnet | 2026-12-30 |
+| [0009](0009-chains-and-continuity.md) | Base first, mirrored chains and continuity | Proposed | 2027-01-01 |
 
 When a later record replaces only part of an earlier one, the replaced part is marked there and the rest still applies.
 

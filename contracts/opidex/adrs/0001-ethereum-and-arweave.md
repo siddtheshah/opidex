@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, 2026-12-30. The production network is still to be chosen.
+Accepted, 2026-12-30. The project owner has since chosen Base as the primary network. The draft [ADR 0009](0009-chains-and-continuity.md) covers it and its mirrors.
 
 ## Context
 

@@ -8,7 +8,8 @@ These need a human answer. Tasks that depend on one name it.
 
 - [ ] **Launch niche**: contractors, movers or online electronics.
 - [ ] **Refunds**: may a refunded customer still post a review, and is the refund shown?
-- [ ] **Production network**: Ethereum mainnet or an L2 such as Base.
+- [x] **Production network**: Base as primary, compatible with Arbitrum One. Full launch needs at least one L2 mirror. See [ADR 0009](contracts/opidex/adrs/0009-chains-and-continuity.md).
+- [ ] **Manifest signers**: who signs the public list of chains and contracts, and how many signatures does it need? See [ADR 0009](contracts/opidex/adrs/0009-chains-and-continuity.md).
 - [ ] **Seller replies**: may a business answer a review, and where is the answer stored?
 - [ ] **Signing keys**: who approves changes to the list of email signing keys, and with how much notice? See [ADR 0004](contracts/opidex/adrs/0004-linked-transaction-accounts.md).
 - [ ] **Reviews of customers**: may a business review a private person, and who can see it? See [ADR 0005](contracts/opidex/adrs/0005-symmetric-review-tickets.md).
@@ -145,6 +146,21 @@ The current contract cannot be upgraded, so any fix or lost attestor key means a
 - [ ] Carry profiles, used payments and reviews across versions, and let the client and indexer read all versions as one history.
 - [ ] Rehearse an upgrade and an attestor key replacement on localnet, with public notice before either takes effect.
 
+## Chains and continuity
+
+Base is the primary chain, and every record can be replayed on others. Follow the draft [ADR 0009](contracts/opidex/adrs/0009-chains-and-continuity.md). Portable records must be finished before the first real review.
+
+- [ ] Check with a real bundling service that an Arweave upload's ID can be fixed before it is sent, and that the text is later found by that ID.
+- [ ] Decide how a lost, stolen or blocked attestor is replaced while old records stay valid. Settle it together with the contract upgrade approach.
+- [ ] Make reviews, profiles, handles and email claims portable: signatures without a chain ID, any sender, and no expiring approvals. Test replay in both directions on two local chains.
+- [ ] Let the attestor approve only one record per payment, ever. Test restarts, retries and simultaneous requests.
+- [ ] Publish the record archive, and rebuild a fresh chain from it without host access.
+- [ ] Build the open source mirroring tool, and show publicly how far each mirror is behind.
+- [ ] Read from several chains in the client, count each payment once and flag conflicts.
+- [ ] Submit a record through Ethereum, without the sequencer, on Base and Arbitrum. Record the steps and the delay.
+- [ ] Publish the signed manifest and static build in several places, and let users choose their own chain connections and gateways. *Needs: Manifest signers.*
+- [ ] Rehearse the continuity plan before full launch, then every six months. Publish the results.
+
 ## Moderation and legal
 
 - [ ] Have an internet or media lawyer review permanent storage, liability and the site's own labels before launch.
@@ -162,7 +178,7 @@ The current contract cannot be upgraded, so any fix or lost attestor key means a
 
 ## Deployment
 
-- [ ] Deploy to a public testnet with mocked payments clearly labeled, and publish the verified contract source. *Needs: Production network.*
+- [ ] Deploy to a public testnet with mocked payments clearly labeled, and publish the verified contract source. Use both Base Sepolia and Arbitrum Sepolia.
 - [ ] Refuse to run the mocked payment source on a production chain.
 - [ ] Deploy the attestor and web app with monitoring, backups and an incident guide.
 - [ ] Publish a static build that works against any gateway, so the site survives without the host.
