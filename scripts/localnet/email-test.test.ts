@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { runEmailTest } from './email-test.ts'
 import { LocalMail } from './mail.ts'
-import { readSigningKeys, returnedMessage } from './real-mail.ts'
+import { readSigningKeys, returnedMessage, signingKeyName } from './real-mail.ts'
 
 const record = (bits: number) => {
   const { publicKey } = generateKeyPairSync('rsa', { modulusLength: bits })
@@ -44,6 +44,8 @@ test('a failure notice gives back the message inside it', () => {
   assert.equal(returnedMessage(notice('message/rfc822', original)), original)
   assert.equal(returnedMessage(notice('text/rfc822-headers; charset=us-ascii', original)), original)
   assert.equal(returnedMessage(original), null)
+  assert.equal(signingKeyName('DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed;\r\n        d=mail.example; s=2026; h=from;\r\n b=s=x\r\nFrom: a\r\n\r\n'), '2026')
+  assert.equal(signingKeyName('X-Google-DKIM-Signature: v=1; s=2026; b=x\r\nFrom: a\r\n\r\nDKIM-Signature: s=1'), null)
 })
 
 test('the real email test claims a profile, and its output never names the email', async (t) => {
@@ -56,7 +58,8 @@ test('the real email test claims a profile, and its output never names the email
     email, signingKeys: provider.signingKeys, arweaveDirectory: join(directory, 'arweave'), log: (line: string) => lines.push(line),
   }
   await runEmailTest({ ...options, sendSigned: (subject) => provider.sign(email, { subject }) })
-  assert.match(lines.at(-1)!, /^✓ The contract accepted the proof/)
+  assert.match(lines.at(-2)!, /^✓ The contract accepted the proof/)
+  assert.match(lines.at(-1)!, /^✓ Refused an altered message/)
   assert.ok(!lines.join().includes('burner'))
   await assert.rejects(
     runEmailTest({ ...options, sendSigned: async (subject) => `From: ${email}\r\nSubject: ${subject}\r\n\r\nNot signed` }),

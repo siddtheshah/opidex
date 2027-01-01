@@ -44,16 +44,17 @@ export async function runEmailTest({ email, signingKeys, sendSigned, arweaveDire
 
     prover = await EmailProver.start(deployment.signingKeys, await loadProvingPoints())
     const prove: ProveEmail = prover.prove.bind(prover)
-    await expectRefusal('An altered message', prove(message.replace(/^date: /im, 'Date: x'), draft))
-    await expectRefusal("The same message for someone else's claim", prove(message, other))
-    log('✓ Refused an altered message, and the same message for another claim')
-
     const started = Date.now()
     await client.claimEmail(owner, draft, message, prove)
     const profile = await client.getClaimedProfile(owner)
     if (profile?.emails.length !== 1 || profile.emails[0]!.id !== emailId) throw new Error('The owner does not hold the claimed email')
     if ((await client.listProfileReviews(owner)).length !== 1) throw new Error('The complaint did not move to the owner')
     log(`✓ The contract accepted the proof, and the owner now holds the email and its complaint (${Math.round((Date.now() - started) / 1000)} seconds)`)
+
+    // Checked last, because these would also be refused if nothing worked.
+    await expectRefusal('An altered message', prove(message.replace(/^date: /im, 'Date: x'), draft))
+    await expectRefusal("The same message for someone else's claim", prove(message, other))
+    log('✓ Refused an altered message, and the same message for another claim')
   } finally {
     await prover?.stop()
     await localnet.stop()

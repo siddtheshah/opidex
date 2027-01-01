@@ -24,7 +24,7 @@ export const MAIL_PROVIDERS: Readonly<Record<string, MailProvider>> = {
   'gmail.com': {
     smtp: { host: 'smtp.gmail.com', port: 465, secure: true },
     imap: { host: 'imap.gmail.com', port: 993, secure: true },
-    selectors: ['20251104', '20230601'],
+    selectors: ['20260707', '20251104'],
     passwordHelp: 'Use an app password from https://myaccount.google.com/apppasswords, not the password of the Google account',
   },
 }
@@ -100,9 +100,12 @@ export function connectMailbox(account: MailAccount, provider: MailProvider, log
           const message = returned ?? source.toString()
           if (uid < uidNext || !message.includes(subject.split(' ').at(-1)!)) continue
           seen.add(uid)
-          const signed = /^DKIM-Signature:/im.test(message.split(/\r?\n\r?\n/, 1)[0]!)
-          log(`  The ${returned === null ? 'copy in the inbox' : 'copy in the failure notice'} is ${signed ? 'signed' : 'not signed'}`)
-          if (signed) return message
+          const key = signingKeyName(message)
+          log(`  The ${returned === null ? 'copy in the inbox' : 'copy in the failure notice'} is ${key ? `signed with key ${key}` : 'not signed'}`)
+          if (key && !provider.selectors.includes(key)) {
+            throw new Error(`The mail provider signs with a new key, ${key}. Add it to MAIL_PROVIDERS in scripts/localnet/real-mail.ts`)
+          }
+          if (key) return message
         }
       }
       throw new Error(`The mail provider did not deliver a signed copy within ${timeoutMs / 1000} seconds. Check the inbox and the spam folder`)
@@ -111,6 +114,12 @@ export function connectMailbox(account: MailAccount, provider: MailProvider, log
       inbox.close()
     }
   }
+}
+
+/** The name in DNS of the key that signed a message, or null if it is not signed. */
+export function signingKeyName(message: string): string | null {
+  const head = message.split(/\r?\n\r?\n/, 1)[0]!.replace(/\r?\n[ \t]+/g, ' ')
+  return /^DKIM-Signature:(?:.*;)?\s*s=\s*([^;\s]+)/im.exec(head)?.[1] ?? null
 }
 
 /** Takes the original out of a failure notice (RFC 3462). Providers return all of it, or only its headers. */
