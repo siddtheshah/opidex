@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { text } from 'node:stream/consumers'
 import { after, before, test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { inspect } from 'node:util'
 import { ChainRelay } from '@opidex/attestor'
 import { EmailProver } from '@opidex/email-proof'
@@ -185,7 +186,17 @@ test('a lost answer from the node is not a failure, and a real fault keeps the c
   })
   assert.equal(await client.getEmailProfile(id), null)
   mode = 'lose answer'
-  await relay.open(id, signature)
+  // The transaction is mined only after its answer is lost.
+  await chain.setAutomine(false)
+  try {
+    const opening = relay.open(id, signature)
+    while ((await chain.getTxpoolStatus()).pending === 0) await delay(20)
+    await delay(300)
+    await chain.mine({ blocks: 1 })
+    await opening
+  } finally {
+    await chain.setAutomine(true)
+  }
   assert.ok(await client.getEmailProfile(id))
 })
 
