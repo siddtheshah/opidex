@@ -37,7 +37,12 @@ export class ChainRelay implements EmailProfileRelay, ReportRelay {
           functionName: 'openEmailProfile',
           args: [emailId, signature],
         }),
-      async () => (await this.#read(emailId)).openedAt !== 0n,
+      async () => (await this.#public.readContract({
+          address: this.#contract,
+          abi: opidexAbi,
+          functionName: 'getEmailProfile',
+          args: [emailId],
+        })).openedAt !== 0n,
     )
   }
 
@@ -59,15 +64,6 @@ export class ChainRelay implements EmailProfileRelay, ReportRelay {
           args: [reportId],
         })) !== 0,
     )
-  }
-
-  #read(emailId: Hex) {
-    return this.#public.readContract({
-      address: this.#contract,
-      abi: opidexAbi,
-      functionName: 'getEmailProfile',
-      args: [emailId],
-    })
   }
 
   /**

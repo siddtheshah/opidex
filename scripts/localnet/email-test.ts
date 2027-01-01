@@ -19,14 +19,21 @@ export interface EmailTestOptions {
 export async function runEmailTest({ email, signingKeys, sendToSelf, arweaveDirectory, saveMessage, log }: EmailTestOptions): Promise<void> {
   const localnet = await startLocalnet({
     rpcPort: 0, arweavePort: await freePort(), attestorPort: 0, mailPort: 0, arweaveDirectory, signingKeys,
+    transactions: [{
+      id: 'pi_mock_email_test', payerEmail: 'customer@example.com', payeeEmail: email,
+      amount: 42000, currency: 'USD', paidAt: '2026-12-01T12:00:00Z', status: 'succeeded',
+    }],
   })
   let prover: EmailProver | undefined
   try {
     const { client, deployment } = localnet
     const [, owner, stranger] = (await client.localAddresses()) as [Address, Address, Address]
     await Promise.all([client.registerProfile(owner, 'owner'), client.registerProfile(stranger, 'stranger')])
-    const unclaimed = await client.createEmailProfile(email)
-    log('✓ A stranger created an unclaimed profile for the email')
+    await client.submitEmailReview({
+      address: stranger, email, transactionId: 'pi_mock_email_test', title: 'Never arrived', body: 'A test complaint about a mocked payment.',
+    })
+    const { emailId } = await client.lookUpEmail(email)
+    log('✓ A stranger complained about a mocked payment, which created an unclaimed profile for the email')
 
     const [draft, other] = await Promise.all([client.prepareEmailClaim(owner, email), client.prepareEmailClaim(stranger, email)])
     log('  Sending the claim message and waiting for it to arrive')
@@ -44,8 +51,9 @@ export async function runEmailTest({ email, signingKeys, sendToSelf, arweaveDire
     const started = Date.now()
     await client.claimEmail(owner, draft, message, prove)
     const profile = await client.getClaimedProfile(owner)
-    if (profile?.emails.length !== 1 || profile.emails[0]!.id !== unclaimed.id) throw new Error('The owner does not hold the claimed email')
-    log(`✓ The contract accepted the proof, and the owner now holds the profile (${Math.round((Date.now() - started) / 1000)} seconds)`)
+    if (profile?.emails.length !== 1 || profile.emails[0]!.id !== emailId) throw new Error('The owner does not hold the claimed email')
+    if ((await client.listProfileReviews(owner)).length !== 1) throw new Error('The complaint did not move to the owner')
+    log(`✓ The contract accepted the proof, and the owner now holds the email and its complaint (${Math.round((Date.now() - started) / 1000)} seconds)`)
   } finally {
     await prover?.stop()
     await localnet.stop()

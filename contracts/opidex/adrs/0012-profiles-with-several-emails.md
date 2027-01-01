@@ -36,7 +36,7 @@ Reviews stay stored under the email they were written about. The contract keeps 
 | Another profile proves control | The same, and all reviews also count for the new owner |
 | The claim expires after 365 days | The same as a release. If the owner proves control again, all reviews count |
 
-So nobody can clear a record by moving emails around, and a new owner cannot take an email without its history. Two claimed profiles cannot be merged in one step. Their emails move one at a time, each with a proof.
+So nobody can clear past reviews by moving emails around, and a new owner cannot take an email without its history. Two claimed profiles cannot be merged in one step. Their emails move one at a time, each with a proof.
 
 A review that counts for two profiles is still one review. Totals over several profiles must count each payment once.
 
@@ -54,6 +54,7 @@ A [transaction report](0011-reporting-on-localnet.md) names profile IDs of email
 ## Threats and limits
 
 - **Privacy**: a claim connects an address, a handle and an email for everyone who knows the email, and stays in the chain's history after a release. It also connects them to the reviews that the same profile has written. [ADR 0006](0006-privacy-and-anonymity.md) wanted this hidden for people. A person who wants to keep two emails apart needs two registered profiles.
+- **Leaving early**: an owner who expects a complaint can release the email before it is posted. It then counts only for the email, where anyone who looks it up still finds it. A public history of released emails or a waiting period could prevent this.
 - **Mailbox takeover**: reviews of a stolen email also count for the thief's profile. The real owner takes the email back with a new proof. Reviews written in between then count for them too.
 - **Mailbox changes hands**: the next owner of an email account takes over its old reviews, as in ADR 0008. The previous profile keeps them as well.
 - **Paying yourself**: the attestor refuses a report only when both sides have the same email. One profile can now hold both, which anyone can see once it has claimed them. Volume and scores must leave such payments out.

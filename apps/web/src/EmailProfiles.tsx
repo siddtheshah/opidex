@@ -186,7 +186,7 @@ export function EmailProfiles({ client, wallet, busy, setBusy }: Props) {
       )}
       {found && (
         <EmailComplaints
-          key={`${found.emailId}:${found.holder?.address}`}
+          key={found.emailId}
           client={client}
           wallet={wallet}
           busy={busy}
@@ -293,7 +293,8 @@ function ClaimForm({ draft, handle, busy, run, onProve, onRestart }: ClaimProps)
         </p>
         <p>
           Claiming is public and stays in the chain's history. Anyone who looks up this email will find @{handle}, with the
-          complaints about all of your email accounts.
+          complaints about all of your email accounts. Complaints that this email has or gets while you hold it stay on your
+          profile, even if you release it.
         </p>
         <div className="actions">
           <button className="primary" disabled={busy}>

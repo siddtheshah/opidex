@@ -214,14 +214,15 @@ export class OpidexClient {
   }
 
   /** Lists the reviews of one business or one email, oldest first. */
-  async listReviews(entityId: Hex): Promise<PublishedReview[]> {
+  async listReviews(entityId: Hex, limit = Infinity): Promise<PublishedReview[]> {
     if (!isBytes32(entityId)) throw new Error('entityId must be a lowercase 32-byte hex value')
     const reviews: PublishedReview[] = []
     for (;;) {
+      const size = Math.min(PAGE_SIZE, limit - reviews.length)
       const page = await this.#public.readContract({
         ...this.#contract,
         functionName: 'listReviews',
-        args: [entityId, BigInt(reviews.length), BigInt(PAGE_SIZE)],
+        args: [entityId, BigInt(reviews.length), BigInt(size)],
       })
       const published = page.map(async (review): Promise<PublishedReview> => {
         const arweaveTxId = arweaveIdFromHex(review.arweaveTxId)
@@ -244,7 +245,7 @@ export class OpidexClient {
         }
       })
       reviews.push(...(await Promise.all(published)))
-      if (page.length < PAGE_SIZE) return reviews
+      if (page.length < PAGE_SIZE || reviews.length === limit) return reviews
     }
   }
 
@@ -378,19 +379,6 @@ export class OpidexClient {
     return profile.openedAt === 0n ? null : this.#toEmailProfile(profile)
   }
 
-  async listEmailProfiles(): Promise<EmailProfile[]> {
-    const profiles: EmailProfile[] = []
-    for (;;) {
-      const page = await this.#public.readContract({
-        ...this.#contract,
-        functionName: 'listEmailProfiles',
-        args: [BigInt(profiles.length), BigInt(PAGE_SIZE)],
-      })
-      profiles.push(...(await Promise.all(page.map((profile) => this.#toEmailProfile(profile)))))
-      if (page.length < PAGE_SIZE) return profiles
-    }
-  }
-
   /** Opens an unclaimed profile through the relay, so nothing public shows who created it. */
   async createEmailProfile(email: string): Promise<EmailProfile> {
     const { emailId } = await this.#post<{ emailId: Hex }>('/v1/emails/open', { email })
@@ -466,7 +454,7 @@ export class OpidexClient {
   /** Lists every review that counts for a registered profile, whichever of its emails it was written about, oldest first. */
   async listProfileReviews(address: Address): Promise<PublishedReview[]> {
     const held = (await this.#listHeldEmails(address)).filter(({ reviewCount }) => reviewCount > 0)
-    const reviews = await Promise.all(held.map(async ({ id, reviewCount }) => (await this.listReviews(id)).slice(0, reviewCount)))
+    const reviews = await Promise.all(held.map(({ id, reviewCount }) => this.listReviews(id, reviewCount)))
     return reviews.flat().sort((a, b) => a.submittedAt - b.submittedAt)
   }
 

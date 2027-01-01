@@ -1,5 +1,5 @@
 import { ProofType, REVIEW_LIMITS, type OpidexClient, type PublishedReview, type ReviewInput } from '@opidex/protocol'
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import type { Wallet } from './App.tsx'
 import { describeError, formatAmount, formatDate } from './format.ts'
 
@@ -13,13 +13,18 @@ const PROOF_LABELS: Record<ProofType, string> = {
 export function useReviews(read: () => Promise<PublishedReview[]>) {
   const [reviews, setReviews] = useState<PublishedReview[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const lastLoad = useRef(0)
 
   const load = useCallback(async () => {
+    // A slow load must not replace a newer one.
+    const turn = ++lastLoad.current
     try {
-      setReviews((await read()).reverse())
+      const loaded = (await read()).reverse()
+      if (turn !== lastLoad.current) return
+      setReviews(loaded)
       setLoadError(null)
     } catch (cause) {
-      setLoadError(describeError(cause))
+      if (turn === lastLoad.current) setLoadError(describeError(cause))
     }
   }, [read])
 

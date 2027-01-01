@@ -77,7 +77,12 @@ export function connectMailbox(account: MailAccount, provider: MailProvider, tim
       await signIn('read', inbox.connect(), provider)
       await signIn('send', transport.verify(), provider)
       const { uidNext } = await inbox.mailboxOpen('INBOX', { readOnly: true })
-      await transport.sendMail({ from: account.email, to: account.email, subject, text: 'Sent to claim an Opidex profile.' })
+      await transport
+        .sendMail({ from: account.email, to: account.email, subject, text: 'Sent to claim an Opidex profile.' })
+        .catch(({ code, responseCode }: { code?: string; responseCode?: number }) => {
+          // The server's own words can repeat the email.
+          throw new Error(`The mail provider did not accept the message (${responseCode ?? code ?? 'unknown error'})`)
+        })
 
       for (const deadline = Date.now() + timeoutMs; Date.now() < deadline; await delay(2_000)) {
         await inbox.noop()

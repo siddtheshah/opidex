@@ -46,6 +46,8 @@ export interface LocalnetOptions {
   arweaveDirectory: string
   /** Keys of real mail providers, trusted next to those of the localnet mail server. */
   signingKeys?: readonly SigningKey[]
+  /** Mocked payments besides those in the fixtures. */
+  transactions?: readonly SourceTransaction[]
 }
 
 /** Starts both chains and the attestor, deploys the contract, and opens a profile for the first two merchants. */
@@ -103,6 +105,7 @@ export async function startLocalnet(options: LocalnetOptions): Promise<Localnet>
       merchants: Merchant[]
       transactions: SourceTransaction[]
     }
+    transactions.push(...(options.transactions ?? []))
     const source = new MockPaymentSource(merchants, transactions)
     // Like the attestor key, this lasts only as long as the local chain it belongs to.
     const emailId = createEmailHasher(randomBytes(32))
