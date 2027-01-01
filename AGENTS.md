@@ -42,4 +42,4 @@ The `task-execution`, `code-review` and `auto-refactor` workflows are a git subm
 - **Configuration**: load [`.code-skills/config.yaml`](.code-skills/config.yaml) with these overrides. Leave the submodule itself unmodified.
   - `context.adr_paths`: `contracts/opidex/adrs`
   - `context.doc_paths`: `README.md`, `INSTALL.md`, `ISSUES.md`
-  - `auto_refactor.exclude_path_patterns`: also exclude `.code-skills/*` and `packages/protocol/src/generated/*`
+  - `auto_refactor.exclude_path_patterns`: also exclude `.code-skills/*`, `packages/*/src/generated/*` and `contracts/opidex/src/generated/*`

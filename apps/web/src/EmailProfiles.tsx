@@ -1,14 +1,10 @@
-import { EmailProofType, type EmailProfile, type OpidexClient } from '@opidex/protocol'
+import type { EmailClaimDraft, EmailProfile, OpidexClient } from '@opidex/protocol'
 import { useRef, useState, type FormEvent } from 'react'
 import type { Hex } from 'viem'
 import type { Wallet } from './App.tsx'
+import { sendLocalMail, proveEmail } from './email-claim.ts'
 import { complaints, describeError, formatDate } from './format.ts'
 import { ReviewForm, ReviewList, useReviews } from './Reviews.tsx'
-
-const PROOF_LABELS: Record<EmailProofType, string> = {
-  [EmailProofType.MockMailbox]: 'mocked mailbox',
-  [EmailProofType.SignedMessage]: 'signed email',
-}
 
 interface Props {
   client: OpidexClient
@@ -28,7 +24,7 @@ interface Found {
 /** Finds, creates and claims profiles that belong to an email account. */
 export function EmailProfiles({ client, wallet, busy, setBusy }: Props) {
   const [email, setEmail] = useState('')
-  const [evidence, setEvidence] = useState('')
+  const [draft, setDraft] = useState<EmailClaimDraft | null>(null)
   const [found, setFound] = useState<Found | null>(null)
   const [mine, setMine] = useState<EmailProfile[] | null>(null)
   // Emails are not public, so only ones typed on this page can be shown beside their profile.
@@ -80,7 +76,7 @@ export function EmailProfiles({ client, wallet, busy, setBusy }: Props) {
   const lookUp = (event: FormEvent) => {
     event.preventDefault()
     setFound(null)
-    setEvidence('')
+    setDraft(null)
     void run(() => show(email.trim()))
   }
 
@@ -91,17 +87,18 @@ export function EmailProfiles({ client, wallet, busy, setBusy }: Props) {
       () => show(target),
     )
 
-  const claim = (event: FormEvent, target: string) => {
-    event.preventDefault()
-    void run(
+  const startClaim = (target: string) =>
+    run(async () => setDraft(await client.prepareEmailClaim(wallet.address, target)))
+
+  const claim = (started: EmailClaimDraft, message: string) =>
+    run(
       async () => {
-        await client.claimEmail(wallet.address, target, evidence)
-        setEvidence('')
+        await client.claimEmail(started, message, (sent, about) => proveEmail(client.deployment.signingKeys, sent, about))
+        setDraft(null)
       },
       'Your profile holds this email account for the next year. Your handle is not shown on it.',
       reload,
     )
-  }
 
   const release = (id: Hex) =>
     run(() => client.releaseEmail(wallet.address, id), 'Email account released. Its profile is unclaimed again.', reload)
@@ -183,27 +180,20 @@ export function EmailProfiles({ client, wallet, busy, setBusy }: Props) {
             </p>
           )}
           {wallet.handle ? (
-            <form className="claim row" onSubmit={(event) => claim(event, found.email)}>
-              <label>
-                {isMine
-                  ? 'To renew for a year, enter'
-                  : foundClaim
-                    ? 'Is this yours? To claim or renew it, enter'
-                    : 'Is this yours? Enter'}{' '}
-                the mocked mailbox code
-                <input
-                  value={evidence}
-                  onChange={(event) => setEvidence(event.target.value)}
-                  placeholder="mock-alex"
-                  required
-                  autoComplete="off"
-                  autoCapitalize="none"
-                />
-              </label>
-              <button className="primary" disabled={busy}>
-                {isMine ? 'Renew claim' : foundClaim ? 'Claim or renew' : 'Claim email account'}
+            draft ? (
+              <ClaimForm
+                key={draft.claimCode}
+                draft={draft}
+                busy={busy}
+                run={run}
+                onProve={(message) => claim(draft, message)}
+                onRestart={() => startClaim(found.email)}
+              />
+            ) : (
+              <button className="primary" disabled={busy} onClick={() => void startClaim(found.email)}>
+                {isMine ? 'Renew for a year' : foundClaim ? 'Is this yours? Claim or renew' : 'Is this yours? Claim it'}
               </button>
-            </form>
+            )
           ) : (
             <p className="muted">Register a profile above to claim this email account.</p>
           )}
@@ -237,7 +227,7 @@ export function EmailProfiles({ client, wallet, busy, setBusy }: Props) {
             <article className="card" key={profile.id} aria-label="Claimed email">
               <strong>{names.get(profile.id) ?? `Email profile ${profile.id.slice(2, 10)}`}</strong>
               <p className="muted">
-                {profile.claim?.publicOwner ? 'Shown under your handle' : 'Handle not shown'} · {PROOF_LABELS[profile.claim!.proofType]} ·{' '}
+                {profile.claim?.publicOwner ? 'Shown under your handle' : 'Handle not shown'} ·{' '}
                 {complaints(profile.reviewCount)} · find it above to renew by {formatDate(profile.claim!.expiresAt)}
               </p>
               {confirming === profile.id ? (
@@ -275,6 +265,81 @@ export function EmailProfiles({ client, wallet, busy, setBusy }: Props) {
   )
 }
 
+interface ClaimProps {
+  draft: EmailClaimDraft
+  busy: boolean
+  run(action: () => Promise<void>): Promise<void>
+  onProve(message: string): Promise<void>
+  /** A claim can run out, or lose to another one. Then it needs a new message. */
+  onRestart(): Promise<void>
+}
+
+/** Asks for a message from the email account. Its mail provider's signature on it is what proves control. */
+function ClaimForm({ draft, busy, run, onProve, onRestart }: ClaimProps) {
+  const [password, setPassword] = useState('')
+  const [message, setMessage] = useState('')
+
+  const send = (event: FormEvent) => {
+    event.preventDefault()
+    void run(async () => setMessage(await sendLocalMail(draft, password)))
+  }
+  const prove = (event: FormEvent) => {
+    event.preventDefault()
+    void onProve(message)
+  }
+
+  return (
+    <section aria-label="Claim this email account">
+      <h4>1. Send a message from {draft.email}</h4>
+      <p>It can go to any mailbox. The subject must be exactly this. It works only for this claim, and only for a short time:</p>
+      <p>
+        <code aria-label="Subject">{draft.subject}</code>
+      </p>
+      <form className="row" onSubmit={send}>
+        <label>
+          Localnet mailbox password
+          <input
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            placeholder="mock-alex"
+            required
+            autoComplete="off"
+            autoCapitalize="none"
+          />
+        </label>
+        <button className="primary" disabled={busy}>
+          Send from localnet mailbox
+        </button>
+      </form>
+      <h4>2. Prove that you sent it</h4>
+      <form onSubmit={prove}>
+        <label>
+          Original of the message, with all its headers
+          <textarea
+            value={message}
+            onChange={(event) => setMessage(event.target.value)}
+            rows={6}
+            required
+            spellCheck={false}
+          />
+        </label>
+        <p className="muted">
+          Your browser turns it into a proof, which can take a minute. The message stays on this device. The proof shows
+          that this email account made this claim, but not who claimed it.
+        </p>
+        <div className="actions">
+          <button className="primary" disabled={busy}>
+            {busy ? 'Working…' : 'Prove and claim'}
+          </button>
+          <button type="button" className="link" disabled={busy} onClick={() => void onRestart()}>
+            Start again with a new message
+          </button>
+        </div>
+      </form>
+    </section>
+  )
+}
+
 interface ComplaintProps extends Props {
   email: string
   emailId: Hex
@@ -301,6 +366,5 @@ function EmailComplaints({ client, wallet, busy, setBusy, email, emailId, onPubl
 
 function describeClaim({ claim }: EmailProfile): string {
   if (!claim) return 'Unclaimed'
-  const owner = claim.publicOwner ? `Claimed by @${claim.publicOwner.handle}` : 'Claimed, owner hidden'
-  return `${owner} (${PROOF_LABELS[claim.proofType]})`
+  return claim.publicOwner ? `Claimed by @${claim.publicOwner.handle}` : 'Claimed, owner hidden'
 }

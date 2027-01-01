@@ -54,7 +54,7 @@ An email account connects an Opidex profile to its payments, without a trusted s
 
 - [ ] Using the real receipt from the section above, check whether a resent copy can be told apart, and whether the signature covers the payment ID and a tagged recipient email.
 - [ ] Decide how a merchant's ticket and a receipt for the same payment count once, without letting a merchant use up its customer's ticket.
-- [ ] Prototype the email link proof in a browser. Measure proving time, and test whether providers sign messages that users send to themselves.
+- [x] [Completed: Claude-Profiles] Prototype the email link proof in a browser and measure proving time. A claim takes about 15 seconds in desktop Chromium with four threads.
 - [ ] Monitor the signing keys of Stripe and the main mail providers in DNS, and publish a dated history. Start early, to learn how often they change. Check whether `stripe.com` uses DNSSEC.
 - [ ] Build the registry of email signing keys, managed by Opidex, with a 7-day delay, blocking, suspension and takeover. Test that no change affects an existing review. *Needs: Key watchers.*
 - [ ] Hand the registry to independent signers before full launch, and test that it cannot be handed back. *Needs: Key watchers.*
@@ -108,7 +108,9 @@ Businesses can publish totals, but a person's spending must never become traceab
 - [x] [Completed: Claude-Profiles] Let anyone create an unclaimed profile for an email account, and let whoever controls the account claim it. One registered profile can claim several. Use mocked mailboxes on localnet, and record how this fits ADRs 0004 to 0007.
 - [x] [Completed: Claude-Profiles] Let a complaint name its payee by email, and create the unclaimed profile if there is none. Whoever claims the profile takes over its reviews.
 - [x] [Completed: Claude-Profiles] Run `competitive-review` on email profiles and one-sided reviews, and fix all nine findings.
-- [ ] Replace the mocked mailbox with a real proof of control: a signed message that names the claim and comes from the untagged email.
+- [x] [Completed: Claude-Profiles] Replace the mocked mailbox with a real proof of control: a signed message that names the claim and comes from the untagged email. The contract checks a zero-knowledge proof of it, on localnet. See [ADR 0010](contracts/opidex/adrs/0010-email-proofs.md).
+- [ ] Try email proofs with real mail providers: load their DKIM keys, check the header length, the sender formats and that they sign with relaxed headers, and test messages that users send to themselves.
+- [ ] Get an independent audit of the email proof circuit, and drop the patch to noir-bignum once a release supports Noir 1.x.
 - [ ] Let a profile claim addresses as well as email accounts, following [ADR 0008](contracts/opidex/adrs/0008-email-profiles.md).
 - [ ] Limit how fast anyone can look up emails and create email profiles, without recording who asked.
 - [ ] Prove a payee's email from real payment evidence. Mocked payments can already name one.
@@ -156,7 +158,7 @@ Base is the primary chain, and every record can be replayed on others. Follow th
 
 - [ ] Check with a real bundling service that an Arweave upload's ID can be fixed before it is sent, and that the text is later found by that ID.
 - [ ] Decide how a lost, stolen or blocked attestor is replaced while old records stay valid. Settle it together with the contract upgrade approach.
-- [ ] Make reviews, profiles, handles and email claims portable: signatures without a chain ID, any sender, and no expiring approvals. Test replay in both directions on two local chains.
+- [ ] Make reviews, profiles, handles and email claims portable: signatures without a chain ID, any sender, and no expiring approvals. The email proof's claim code names a chain and a recent block, see [ADR 0010](contracts/opidex/adrs/0010-email-proofs.md#blockers). Test replay in both directions on two local chains.
 - [ ] Let the attestor approve only one record per payment, ever. Test restarts, retries and simultaneous requests.
 - [ ] Publish the record archive, and rebuild a fresh chain from it without host access.
 - [ ] Build the open source mirroring tool, and show publicly how far each mirror is behind.

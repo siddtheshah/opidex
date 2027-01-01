@@ -1,0 +1,26 @@
+{
+  "name": "@opidex/email-proof",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Zero-knowledge proof that a signed email came from an email account",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./points": "./src/points.ts",
+    "./points/*": "./points/*"
+  },
+  "scripts": {
+    "build": "node scripts/build-circuit.ts",
+    "points": "node src/points.ts",
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@aztec/bb.js": "5.3.0",
+    "@noir-lang/noir_js": "1.1.0",
+    "@opidex/protocol": "0.1.0",
+    "viem": "^2.58.0"
+  },
+  "devDependencies": {
+    "@noir-lang/noir_wasm": "1.1.0"
+  }
+}

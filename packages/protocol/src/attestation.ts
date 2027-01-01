@@ -49,12 +49,9 @@ export const attestationTypes = {
     { name: 'name', type: 'string' },
   ],
   EmailProfile: [{ name: 'emailId', type: 'bytes32' }],
-  EmailClaim: [
+  EmailBinding: [
     { name: 'emailId', type: 'bytes32' },
-    { name: 'commitment', type: 'bytes32' },
-    { name: 'claimNumber', type: 'uint64' },
-    { name: 'proofType', type: 'uint8' },
-    { name: 'expiresAt', type: 'uint64' },
+    { name: 'blindedEmail', type: 'bytes32' },
   ],
 } as const
 

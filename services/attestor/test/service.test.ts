@@ -5,13 +5,14 @@ import test from 'node:test'
 import {
   attestationDomain,
   attestationTypes,
-  EmailProofType,
+  blindEmail,
   encodeReviewDocument,
   entityIdFor,
   paymentFromJson,
   paymentKeyFor,
   ProofType,
   type AttestedPayment,
+  type EmailClaim,
 } from '@opidex/protocol'
 import { verifyTypedData, type Address, type Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
@@ -20,10 +21,8 @@ import {
   createAttestorServer,
   createEmailHasher,
   EmailProfileService,
-  MockMailboxVerifier,
   MockPaymentSource,
   type EmailProfileRelay,
-  type SignedEmailClaim,
   type SourceTransaction,
 } from '../src/index.ts'
 
@@ -183,7 +182,7 @@ test('fixtures must be consistent', () => {
 
 test('HTTP maps failures to status codes', async (t) => {
   const { service } = setup()
-  const deployment = { chainId, contract, rpcUrl: 'http://rpc', arweaveUrl: 'http://ar' }
+  const deployment = { chainId, contract, rpcUrl: 'http://rpc', arweaveUrl: 'http://ar', signingKeys: [] }
   const server = createAttestorServer(service, setupEmails().emails, deployment).listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => { server.closeAllConnections(); server.close() })
@@ -204,17 +203,23 @@ test('HTTP maps failures to status codes', async (t) => {
 })
 
 const COMMITMENT: Hex = `0x${'c0'.repeat(32)}`
-const claimRequest = { email: 'alex@example.com', evidence: 'mock-alex', commitment: COMMITMENT, claimNumber: '1' }
+const claimRequest = {
+  claim: {
+    emailId: hashEmail('alex@example.com'), commitment: COMMITMENT, claimNumber: '1', anchorBlock: '0',
+    blindedEmail: `0x00${'b1'.repeat(31)}` as Hex,
+  },
+  signature: '0x1234',
+  proof: '0x5678',
+}
 
 function setupEmails(emailId = hashEmail) {
-  const relayed: { claim?: SignedEmailClaim; opened?: Hex; released?: Hex; signature?: Hex }[] = []
+  const relayed: { claim?: EmailClaim; opened?: Hex; released?: Hex; signature?: Hex; proof?: Hex }[] = []
   const relay: EmailProfileRelay = {
     open: async (opened, signature) => { relayed.push({ opened, signature }) },
-    claim: async (claim, signature) => { relayed.push({ claim, signature }) },
+    claim: async (claim, signature, proof) => { relayed.push({ claim, signature, proof }) },
     release: async (released) => { relayed.push({ released }) },
   }
-  const verifier = new MockMailboxVerifier([{ email: 'alex@example.com', accessCode: 'mock-alex' }])
-  const emails = new EmailProfileService({ signer, chainId, contract, emailId, verifier, relay, now: () => START })
+  const emails = new EmailProfileService({ signer, chainId, contract, emailId, relay })
   return { emails, relayed }
 }
 
@@ -237,33 +242,37 @@ test('opening a profile needs no proof of control and relays only the hashed ID'
   await assert.rejects(emails.open({}), { code: 'INVALID_REQUEST' })
 })
 
-test('a claim is signed only for whoever controls the mailbox', async () => {
+test('a binding connects an email ID to a fresh blinded email, and says nothing about the claimant', async () => {
   const { emails, relayed } = setupEmails()
-  for (const change of [{ evidence: 'wrong' }, { evidence: undefined }, { email: 'stranger@example.com' }]) {
-    await assert.rejects(emails.claim({ ...claimRequest, ...change }), { code: 'EMAIL_NOT_VERIFIED' })
-  }
-  for (const change of [{ commitment: '0x12' }, { claimNumber: 1 }, { claimNumber: '0' }, { claimNumber: '-1' }, { email: 7 }]) {
-    await assert.rejects(emails.claim({ ...claimRequest, ...change }), { code: 'INVALID_REQUEST' })
-  }
-  assert.equal(relayed.length, 0)
-
-  const { emailId } = await emails.claim(claimRequest)
-  const { claim, signature } = relayed[0]!
-  assert.deepEqual(claim, {
-    emailId, commitment: COMMITMENT, claimNumber: 1n, proofType: EmailProofType.MockMailbox,
-    expiresAt: BigInt(START / 1000 + 900),
-  })
+  const first = await emails.bind({ email: 'Alex+shop@example.com' })
+  assert.equal(first.email, 'alex@example.com')
+  assert.equal(first.emailId, hashEmail('alex@example.com'))
+  assert.equal(first.blindedEmail, blindEmail('alex@example.com', first.blinding))
+  assert.notEqual((await emails.bind({ email: 'alex@example.com' })).blindedEmail, first.blindedEmail)
   assert.ok(
     await verifyTypedData({
       address: signer.address, domain: attestationDomain(chainId, contract), types: attestationTypes,
-      primaryType: 'EmailClaim', message: claim!, signature: signature!,
+      primaryType: 'EmailBinding', message: first, signature: first.signature,
     }),
   )
+  await assert.rejects(emails.bind({ email: 'alex' }), { code: 'INVALID_REQUEST' })
+  assert.equal(relayed.length, 0)
 })
 
-test('mock mailboxes must be consistent', () => {
-  const mailbox = { email: 'alex@example.com', accessCode: 'x' }
-  assert.throws(() => new MockMailboxVerifier([mailbox, mailbox]), { message: /Duplicate/ })
-  assert.throws(() => new MockMailboxVerifier([{ ...mailbox, email: 'Alex+a@example.com' }]), { message: /untagged/ })
-  assert.throws(() => new MockMailboxVerifier([{ ...mailbox, accessCode: '' }]), { message: /access code/ })
+test('a claim is relayed unchanged, and only when it is well formed', async () => {
+  const { emails, relayed } = setupEmails()
+  const { claim } = claimRequest
+  const malformed = [
+    { claim: { ...claim, commitment: '0x12' } }, { claim: { ...claim, claimNumber: 1 } }, { claim: { ...claim, claimNumber: '-1' } },
+    { claim: { ...claim, anchorBlock: '9'.repeat(30) } }, { claim: { ...claim, blindedEmail: undefined } }, { claim: null },
+    { signature: 'x' }, { proof: '0x123' }, { proof: undefined },
+  ]
+  for (const change of malformed) {
+    await assert.rejects(emails.claim({ ...claimRequest, ...change }), { code: 'INVALID_REQUEST' })
+  }
+  assert.equal(relayed.length, 0)
+  assert.deepEqual(await emails.claim(claimRequest), { emailId: claim.emailId })
+  assert.deepEqual(relayed, [
+    { claim: { ...claim, claimNumber: 1n, anchorBlock: 0n }, signature: claimRequest.signature, proof: claimRequest.proof },
+  ])
 })

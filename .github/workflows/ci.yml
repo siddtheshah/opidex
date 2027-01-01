@@ -48,6 +48,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
+      # Downloaded here, so the web server does not run out of time to start.
+      - run: npm run points --workspace=@opidex/email-proof
       - run: npm run test:e2e -- --forbid-only --trace retain-on-failure
       - uses: actions/upload-artifact@v7
         if: failure()
