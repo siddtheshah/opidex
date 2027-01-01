@@ -8,11 +8,16 @@ import {
   blindEmail,
   encodeReviewDocument,
   entityIdFor,
+  environmentSalt,
+  openReport,
   paymentFromJson,
   paymentKeyFor,
   ProofType,
+  recordDomain,
+  reportTypes,
   type AttestedPayment,
   type EmailClaim,
+  type SealedReport,
 } from '@opidex/protocol'
 import { verifyTypedData, type Address, type Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
@@ -22,6 +27,7 @@ import {
   createEmailHasher,
   EmailProfileService,
   MockPaymentSource,
+  ReportService,
   type EmailProfileRelay,
   type SourceTransaction,
 } from '../src/index.ts'
@@ -35,7 +41,7 @@ const hashEmail = createEmailHasher(new Uint8Array(32).fill(7))
 const START = Date.parse('2026-12-01T00:00:00Z')
 
 const paid = {
-  id: 'pi_1', merchantId: 'acct_1', amount: 128000, currency: 'USD', paidAt: '2026-11-14T16:20:00Z', status: 'succeeded',
+  id: 'pi_1', payerEmail: 'alex@example.com', merchantId: 'acct_1', amount: 128000, currency: 'USD', paidAt: '2026-11-14T16:20:00Z', status: 'succeeded',
 } satisfies SourceTransaction
 
 function setup() {
@@ -177,13 +183,15 @@ test('fixtures must be consistent', () => {
   for (const transaction of [both, neither]) {
     assert.throws(() => new MockPaymentSource([{ id: 'acct_1', name: 'A' }], [transaction]), { message: /either a merchant/ })
   }
+  const noPayer = { ...paid, payerEmail: 'alex' }
+  assert.throws(() => new MockPaymentSource([{ id: 'acct_1', name: 'A' }], [noPayer]), { message: /valid email/ })
   assert.throws(() => new MockPaymentSource([{ id: 'acct_1', name: 'A' }], [paid, paid]), { message: /Duplicate/ })
 })
 
 test('HTTP maps failures to status codes', async (t) => {
   const { service } = setup()
   const deployment = { chainId, contract, rpcUrl: 'http://rpc', arweaveUrl: 'http://ar', signingKeys: [] }
-  const server = createAttestorServer(service, setupEmails().emails, deployment).listen(0, '127.0.0.1')
+  const server = createAttestorServer(service, setupEmails().emails, setupReports().reports, deployment).listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => { server.closeAllConnections(); server.close() })
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
@@ -275,4 +283,66 @@ test('a claim is relayed unchanged, and only when it is well formed', async () =
   assert.deepEqual(relayed, [
     { claim: { ...claim, claimNumber: 1n, anchorBlock: 0n }, signature: claimRequest.signature, proof: claimRequest.proof },
   ])
+})
+
+const ENVIRONMENT = environmentSalt('test')
+
+function setupReports(transactions: SourceTransaction[] = [paid, { ...paid, id: 'pi_pending', status: 'pending' }]) {
+  const relayed: { report: SealedReport; signature: Hex }[] = []
+  const reports = new ReportService({
+    signer, environment: ENVIRONMENT, emailId: hashEmail, reportKey: new Uint8Array(32).fill(9),
+    source: new MockPaymentSource([{ id: 'acct_1', name: 'Northwind Movers' }, { id: 'acct_2', name: 'Brightline' }], transactions),
+    relay: { report: async (report, signature) => { relayed.push({ report, signature }) } },
+  })
+  return { reports, relayed }
+}
+
+test('both sides of a payment give the same signed report, which either can open', async () => {
+  const { reports, relayed } = setupReports()
+  const fromPayer = await reports.report({ transactionId: ' pi_1 ', email: 'Alex+shop@example.com' })
+  assert.deepEqual(await reports.report({ transactionId: 'pi_1', merchantId: 'acct_1' }), fromPayer)
+  assert.deepEqual(relayed[0], relayed[1])
+
+  const { report, signature } = relayed[0]!
+  const expected = {
+    paymentKey: paymentKeyFor('mock', 'pi_1'), payerId: hashEmail('alex@example.com'), payeeId: entityId,
+    amount: 128000n, currency: '0x555344', paidAt: BigInt(Date.parse(paid.paidAt) / 1000), proofType: ProofType.MockTransaction,
+  }
+  assert.deepEqual(await openReport(report, 'pi_1', { email: 'alex@example.com' }), { ...expected, role: 'payer' })
+  assert.deepEqual(await openReport(report, 'pi_1', { merchantId: 'acct_1' }), { ...expected, role: 'payee' })
+  assert.ok(
+    await verifyTypedData({
+      address: signer.address, domain: recordDomain(ENVIRONMENT), types: reportTypes,
+      primaryType: 'TransactionReport', message: report, signature,
+    }),
+  )
+})
+
+test('only the two sides can report a payment, and outsiders learn nothing by trying', async () => {
+  const { reports, relayed } = setupReports()
+  const unknown = { code: 'TRANSACTION_NOT_FOUND', message: 'No payment matches this transaction ID' }
+  await assert.rejects(reports.report({ transactionId: 'pi_missing', email: 'alex@example.com' }), unknown)
+  await assert.rejects(reports.report({ transactionId: 'pi_1', email: 'sam@example.com' }), unknown)
+  await assert.rejects(reports.report({ transactionId: 'pi_1', merchantId: 'acct_2' }), unknown)
+  await assert.rejects(reports.report({ transactionId: 'pi_pending', email: 'sam@example.com' }), unknown)
+  await assert.rejects(reports.report({ transactionId: 'pi_pending', email: 'alex@example.com' }), { code: 'TRANSACTION_NOT_SETTLED' })
+  const malformed = [
+    {}, { email: 'alex' }, { merchantId: '' }, { merchantId: 7 }, { email: 'alex@example.com', merchantId: 'acct_1' },
+    { email: 'alex@example.com', transactionId: ' ' },
+  ]
+  for (const change of malformed) {
+    await assert.rejects(reports.report({ transactionId: 'pi_1', ...change }), { code: 'INVALID_REQUEST' })
+  }
+  assert.equal(relayed.length, 0)
+})
+
+test('a payment to oneself is not reported, and a corrected payment gets its own report', async () => {
+  const { merchantId: _, ...details } = paid
+  const self = setupReports([{ ...details, payeeEmail: 'Alex+shop@example.com' }])
+  await assert.rejects(self.reports.report({ transactionId: 'pi_1', email: 'alex@example.com' }), { code: 'SELF_PAYMENT' })
+  assert.equal(self.relayed.length, 0)
+
+  const first = await setupReports().reports.report({ transactionId: 'pi_1', merchantId: 'acct_1' })
+  const corrected = setupReports([{ ...paid, amount: 120000 }]).reports
+  assert.notDeepEqual(await corrected.report({ transactionId: 'pi_1', merchantId: 'acct_1' }), first)
 })

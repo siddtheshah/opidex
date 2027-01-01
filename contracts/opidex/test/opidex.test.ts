@@ -8,11 +8,16 @@ import {
   emailReleaseLock,
   encodeCurrency,
   entityIdFor,
+  environmentSalt,
   opidexAbi,
   paymentKeyFor,
   ProofType,
+  recordDomain,
+  reportTypes,
+  SEALED_REPORT_BYTES,
   type EmailClaim,
   type Payment,
+  type SealedReport,
 } from '@opidex/protocol'
 import {
   BaseError,
@@ -38,6 +43,7 @@ import { compileExactVerifier, compileOpidex, readCommittedAbiModule, renderAbiM
 const compiled = compileOpidex()
 const compiledVerifier = compileExactVerifier()
 const KEY_ROOT: Hex = `0x0${'6'.repeat(63)}`
+const ENVIRONMENT = environmentSalt('test')
 const attestor = privateKeyToAccount(generatePrivateKey())
 const impostor = privateKeyToAccount(generatePrivateKey())
 const entityId = entityIdFor('mock', 'acct_1')
@@ -73,7 +79,7 @@ async function deploy(compiledContract: { abi: Abi; bytecode: Hex }, args: unkno
 
 beforeEach(async () => {
   verifier ??= await deploy(compiledVerifier)
-  contract = await deploy(compiled, [attestor.address, verifier, KEY_ROOT])
+  contract = await deploy(compiled, [attestor.address, verifier, KEY_ROOT, ENVIRONMENT])
 })
 
 async function register(account: Address, handle: string) {
@@ -248,13 +254,14 @@ const RELEASE_LOCK = emailReleaseLock(RELEASE_KEY)
 const BLINDED: Hex = `0x00${'b1'.repeat(31)}`
 const LINK_LIFETIME = 365 * 24 * 60 * 60
 
-type EmailWrite =
+type RelayedWrite =
   | { functionName: 'openEmailProfile'; args: [Hex, Hex] }
   | { functionName: 'claimEmail'; args: [EmailClaim, Hex, Hex] }
   | { functionName: 'releaseEmail'; args: [Hex, Hex, Hex] }
   | { functionName: 'publishEmailLink'; args: [Hex, Hex, Hex] }
+  | { functionName: 'reportTransaction'; args: [Hex, number, boolean, Hex, Hex] }
 
-async function write(call: EmailWrite, account = other) {
+async function write(call: RelayedWrite, account = other) {
   const { request } = await chain.simulateContract({ address: contract, abi: opidexAbi, account, ...call } as never)
   await chain.waitForTransactionReceipt({ hash: await chain.writeContract({ ...(request as object), chain: null } as never) })
 }
@@ -346,7 +353,7 @@ test('a claim code fits one proof field, differs between contracts and stops wor
   const code = await codeOf(claim)
   assert.match(code, /^0x00/)
   const first = contract
-  contract = await deploy(compiled, [attestor.address, verifier, KEY_ROOT])
+  contract = await deploy(compiled, [attestor.address, verifier, KEY_ROOT, ENVIRONMENT])
   assert.notEqual(await codeOf(claim), code)
   contract = first
 
@@ -362,9 +369,10 @@ test('the attestor, verifier and signing keys are required at deployment', async
       assert.ok(error.message.includes(toFunctionSelector(`${name}()`)), error.message)
       return true
     })
-  await reverts([zeroAddress, verifier, KEY_ROOT], 'InvalidAttestor')
-  await reverts([attestor.address, other, KEY_ROOT], 'InvalidEmailVerifier')
-  await reverts([attestor.address, verifier, zeroHash], 'InvalidEmailVerifier')
+  await reverts([zeroAddress, verifier, KEY_ROOT, ENVIRONMENT], 'InvalidAttestor')
+  await reverts([attestor.address, other, KEY_ROOT, ENVIRONMENT], 'InvalidEmailVerifier')
+  await reverts([attestor.address, verifier, zeroHash, ENVIRONMENT], 'InvalidEmailVerifier')
+  await reverts([attestor.address, verifier, KEY_ROOT, zeroHash], 'InvalidEnvironment')
 })
 
 test('a new proof of control replaces the claim, and an old email cannot bring it back', async () => {
@@ -452,4 +460,67 @@ test('businesses and email profiles stay in separate lists', async () => {
   const emails = await chain.readContract({ ...read, functionName: 'listEmailProfiles' })
   assert.deepEqual([entities.map(({ id }) => id), emails.map(({ id }) => id)], [[entityId], [emailId]])
   assert.equal((await emailProfile(entityId)).openedAt, 0n)
+})
+
+const report: SealedReport = {
+  reportId: `0x${'a1'.repeat(32)}`, deadlineWeek: 2975, mocked: true, sealedReport: `0x${'5e'.repeat(SEALED_REPORT_BYTES)}`,
+}
+
+const signReport = (message: SealedReport, signer = attestor, environment = ENVIRONMENT) =>
+  signer.signTypedData({ domain: recordDomain(environment), types: reportTypes, primaryType: 'TransactionReport', message })
+
+const submitReport = ({ reportId, deadlineWeek, mocked, sealedReport }: SealedReport, signature: Hex, account = other) =>
+  write({ functionName: 'reportTransaction', args: [reportId, deadlineWeek, mocked, sealedReport, signature] }, account)
+
+const reportEvents = () =>
+  chain.getContractEvents({ address: contract, abi: opidexAbi, eventName: 'TransactionReported', fromBlock: 0n, strict: true })
+
+test('a report is recorded once, by any sender, with everything needed to replay it', async () => {
+  const signature = await signReport(report)
+  await submitReport(report, signature)
+  await assert.rejects(submitReport(report, signature, reviewer), revertsWith('AlreadyReported'))
+  assert.deepEqual((await reportEvents()).map(({ args }) => args), [{ ...report, signature }])
+})
+
+test('a report is accepted only as the attestor signed it', async () => {
+  const signature = await signReport(report)
+  const altered: Partial<SealedReport>[] = [
+    { reportId: `0x${'a2'.repeat(32)}` }, { deadlineWeek: 2976 }, { mocked: false },
+    { sealedReport: `0x${'5f'.repeat(SEALED_REPORT_BYTES)}` },
+  ]
+  for (const change of altered) {
+    await assert.rejects(submitReport({ ...report, ...change }, signature), revertsWith('InvalidAttestation'))
+  }
+  await assert.rejects(submitReport(report, await signReport(report, impostor)), revertsWith('InvalidAttestation'))
+
+  const invalid: Partial<SealedReport>[] = [
+    { reportId: zeroHash }, { deadlineWeek: 0 }, { sealedReport: '0x' },
+    { sealedReport: `0x${'5e'.repeat(SEALED_REPORT_BYTES + 1)}` },
+  ]
+  for (const change of invalid) {
+    const message = { ...report, ...change }
+    await assert.rejects(submitReport(message, await signReport(message)), revertsWith('InvalidReport'))
+  }
+  assert.equal((await reportEvents()).length, 0)
+})
+
+test('a report can be replayed on another chain, but not in another environment', async () => {
+  await submitReport(report, await signReport(report))
+  const [recorded] = await reportEvents()
+  const firstChain = chain
+  const firstVerifier = verifier
+  const mirror = await startAnvil(0, chainId + 1)
+  try {
+    chain = connect(mirror.url)
+    verifier = await deploy(compiledVerifier)
+    contract = await deploy(compiled, [attestor.address, verifier, KEY_ROOT, ENVIRONMENT])
+    await submitReport(recorded!.args, recorded!.args.signature)
+    assert.deepEqual((await reportEvents()).map(({ args }) => args), [recorded!.args])
+  } finally {
+    chain = firstChain
+    verifier = firstVerifier
+    await mirror.stop()
+  }
+  contract = await deploy(compiled, [attestor.address, verifier, KEY_ROOT, environmentSalt('production')])
+  await assert.rejects(submitReport(report, recorded!.args.signature), revertsWith('InvalidAttestation'))
 })

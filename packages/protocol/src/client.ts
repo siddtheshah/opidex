@@ -30,6 +30,7 @@ import {
 } from './email.ts'
 import { AttestorError, type AttestorErrorCode } from './errors.ts'
 import { opidexAbi } from './generated/abi.ts'
+import { deadlineOf, openReport, type ReportedPayment, type ReportParty, type ReportRole } from './report.ts'
 import {
   arweaveIdFromHex,
   arweaveIdToHex,
@@ -105,6 +106,28 @@ export interface ReviewInput {
   transactionId: string
   title: string
   body: string
+}
+
+/** What everyone can see about a reported payment. */
+export interface PublicReport {
+  id: Hex
+  /** When reviews of this payment close, in Unix seconds. */
+  deadline: number
+  mocked: boolean
+}
+
+/** A reported payment as its two sides see it. Either side may review the other until the deadline. */
+export interface TransactionReport extends PublicReport, Omit<ReportedPayment, 'currency' | 'paidAt'> {
+  /** The side that opened the report. */
+  role: ReportRole
+  currency: string
+  paidAt: number
+}
+
+/** `transactionId` and `party` come from the evidence of the side that asks. */
+export interface ReportInput {
+  transactionId: string
+  party: ReportParty
 }
 
 const PAGE_SIZE = 50
@@ -286,6 +309,52 @@ export class OpidexClient {
       }),
     )
     return { arweaveTxId }
+  }
+
+  /**
+   * Reports a payment for one of its sides, which lets each side review the other. The relay sends it, so nothing public
+   * shows who reported. The other side does not have to act or have a profile, and may report the same payment without
+   * any effect.
+   */
+  async reportTransaction({ transactionId, party }: ReportInput): Promise<TransactionReport> {
+    const { reportId } = await this.#post<{ reportId: Hex }>('/v1/reports', { transactionId, ...party })
+    const report = await this.#findReport({ transactionId, party }, reportId)
+    if (!report) throw new Error('The relay did not record a report that you can read')
+    return report
+  }
+
+  /**
+   * Finds the report of a payment without asking the attestor. Returns null if there is none that this side can open.
+   * If the payment was corrected and reported again, this is the newest report on this chain.
+   */
+  findReport(input: ReportInput): Promise<TransactionReport | null> {
+    return this.#findReport(input)
+  }
+
+  async listReports(): Promise<PublicReport[]> {
+    return (await this.#reportEvents()).map(({ args }) => toPublicReport(args))
+  }
+
+  /** Nothing public says whom a report concerns, so this tries each one. */
+  async #findReport({ transactionId, party }: ReportInput, reportId?: Hex): Promise<TransactionReport | null> {
+    for (const { args } of (await this.#reportEvents(reportId)).reverse()) {
+      const payment = await openReport(args, transactionId.trim(), party)
+      if (payment) {
+        const { currency, paidAt } = payment
+        return { ...payment, ...toPublicReport(args), currency: decodeCurrency(currency), paidAt: Number(paidAt) }
+      }
+    }
+    return null
+  }
+
+  #reportEvents(reportId?: Hex) {
+    return this.#public.getContractEvents({
+      ...this.#contract,
+      eventName: 'TransactionReported',
+      args: { reportId },
+      fromBlock: 0n,
+      strict: true,
+    })
   }
 
   /**
@@ -517,6 +586,12 @@ function toEntity(entity: { id: Hex; name: string; reviewCount: bigint }): Entit
     reviewCount: Number(entity.reviewCount),
   }
 }
+
+const toPublicReport = (report: { reportId: Hex; deadlineWeek: number; mocked: boolean }): PublicReport => ({
+  id: report.reportId,
+  deadline: deadlineOf(report.deadlineWeek),
+  mocked: report.mocked,
+})
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { ...init, signal: AbortSignal.timeout(ATTESTOR_TIMEOUT_MS) })

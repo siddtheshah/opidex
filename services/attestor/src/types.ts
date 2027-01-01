@@ -1,4 +1,4 @@
-import type { EmailClaim, ProofType } from '@opidex/protocol'
+import type { EmailClaim, ProofType, SealedReport } from '@opidex/protocol'
 import type { Hex } from 'viem'
 
 export interface Merchant {
@@ -12,6 +12,7 @@ export type SourceTransaction = TransactionDetails &
 
 interface TransactionDetails {
   id: string
+  payerEmail: string
   /** Minor units, such as cents. */
   amount: number
   currency: string
@@ -39,4 +40,10 @@ export interface EmailProfileRelay {
   open(emailId: Hex, signature: Hex): Promise<void>
   claim(claim: EmailClaim, signature: Hex, proof: Hex): Promise<void>
   release(emailId: Hex, ownerHash: Hex, releaseKey: Hex): Promise<void>
+}
+
+/** Sends reports, so the side that reported a payment does not appear as the sender. */
+export interface ReportRelay {
+  /** Succeeds without a transaction if the payment is already reported. */
+  report(report: SealedReport, signature: Hex): Promise<void>
 }

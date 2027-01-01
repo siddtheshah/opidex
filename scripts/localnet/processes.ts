@@ -12,13 +12,13 @@ export interface RunningNode {
 }
 
 /** Starts the npm-packaged anvil. Port 0 picks a free port. */
-export async function startAnvil(port = 0): Promise<RunningNode> {
+export async function startAnvil(port = 0, chainId = 31337): Promise<RunningNode> {
   const arch = { x64: 'amd64', arm64: 'arm64' }[process.arch as string]
   if (!arch) throw new Error(`anvil has no build for ${process.arch}`)
   const extension = process.platform === 'win32' ? '.exe' : ''
   const wrapper = createRequire(require.resolve('@foundry-rs/anvil/package.json'))
   const binary = wrapper.resolve(`@foundry-rs/anvil-${process.platform}-${arch}/bin/anvil${extension}`)
-  return startNode(binary, ['--host', '127.0.0.1', '--port', String(port)], /Listening on (\S+)/)
+  return startNode(binary, ['--host', '127.0.0.1', '--port', String(port), '--chain-id', String(chainId)], /Listening on (\S+)/)
 }
 
 /** Starts arlocal, a local Arweave gateway. It wipes `directory` once it knows the port is free. */

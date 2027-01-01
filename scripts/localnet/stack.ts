@@ -11,12 +11,13 @@ import {
   createAttestorServer,
   EmailProfileService,
   MockPaymentSource,
+  ReportService,
   type Merchant,
   type SourceTransaction,
 } from '@opidex/attestor'
 import { compileOpidex, deployEmailVerifier, type CompiledContract } from '@opidex/contracts/compile'
 import { keyRegistryRoot } from '@opidex/email-proof'
-import { entityIdFor, OpidexClient, type Deployment } from '@opidex/protocol'
+import { entityIdFor, environmentSalt, OpidexClient, type Deployment } from '@opidex/protocol'
 import { createPublicClient, createWalletClient, http } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { createMailServer, LocalMail, type Mailbox } from './mail.ts'
@@ -82,11 +83,12 @@ export async function startLocalnet(options: LocalnetOptions): Promise<Localnet>
       if (!contractAddress) throw new Error('A deployment produced no contract address')
       return contractAddress
     }
+    const environment = environmentSalt('localnet')
     const mailboxes = JSON.parse(await readFile(MAILBOXES, 'utf8')) as Mailbox[]
     const mail = await LocalMail.start(mailboxes)
     const { signingKeys } = mail
     const [emailVerifier, keyRoot] = await Promise.all([deployEmailVerifier(deploy), keyRegistryRoot(signingKeys)])
-    const contractAddress = await deploy(compileOpidex(), [signer.address, emailVerifier, keyRoot])
+    const contractAddress = await deploy(compileOpidex(), [signer.address, emailVerifier, keyRoot, environment])
 
     const deployment: Deployment = {
       chainId: await publicClient.getChainId(),
@@ -110,12 +112,16 @@ export async function startLocalnet(options: LocalnetOptions): Promise<Localnet>
       source,
       store: await ArweaveStore.forArlocal(arlocal.url),
     })
+    const relay = new ChainRelay(anvil.url, contractAddress, relayAddress)
+    const reports = new ReportService({
+      signer, environment, emailId, reportKey: randomBytes(32), source, relay,
+    })
     const emails = new EmailProfileService({
       signer,
       chainId: deployment.chainId,
       contract: contractAddress,
       emailId,
-      relay: new ChainRelay(anvil.url, contractAddress, relayAddress),
+      relay,
     })
     const listen = async (server: Server, port: number) => {
       server.listen(port, '127.0.0.1')
@@ -130,7 +136,7 @@ export async function startLocalnet(options: LocalnetOptions): Promise<Localnet>
       return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
     }
     const mailUrl = await listen(createMailServer(mail), options.mailPort)
-    const attestorUrl = await listen(createAttestorServer(service, emails, deployment), options.attestorPort)
+    const attestorUrl = await listen(createAttestorServer(service, emails, reports, deployment), options.attestorPort)
 
     const client = await OpidexClient.connect(attestorUrl)
     for (const merchant of merchants.slice(0, 2)) {

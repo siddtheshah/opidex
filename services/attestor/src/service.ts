@@ -2,13 +2,10 @@ import {
   AttestorError,
   attestationDomain,
   attestationTypes,
-  encodeCurrency,
   encodeReviewDocument,
   entityIdFor,
-  normalizeEmail,
   parseReviewDocument,
   paymentFromJson,
-  paymentKeyFor,
   paymentToJson,
   type AttestedEntity,
   type AttestedPayment,
@@ -17,6 +14,7 @@ import {
 } from '@opidex/protocol'
 import { getAddress, isAddress, isHex, verifyTypedData, type Address, type LocalAccount } from 'viem'
 import type { EmailHasher } from './email-hasher.ts'
+import { payeeIdOf, paymentFacts, requireSettled, requireTransactionId, transactionNotFound } from './payments.ts'
 import { ATTESTATION_LIFETIME_SECONDS, requireBytes32, requireObject } from './requests.ts'
 import type { ContentStore, PaymentSource } from './types.ts'
 
@@ -51,41 +49,24 @@ export class AttestorService {
   /** Signs a payment for one reviewer, so a copied attestation is useless to anyone else. */
   async attestPayment(input: unknown): Promise<AttestedPayment> {
     const body = requireObject(input)
-    const { transactionId, reviewer } = body
+    const { reviewer } = body
     const entityId = requireBytes32(body.entityId, 'entityId')
-    if (typeof transactionId !== 'string' || transactionId.trim() === '') {
-      throw new AttestorError('INVALID_REQUEST', 'transactionId is required')
-    }
+    const transactionId = requireTransactionId(body.transactionId)
     if (typeof reviewer !== 'string' || !isAddress(reviewer)) {
       throw new AttestorError('INVALID_REQUEST', 'reviewer must be an Ethereum address')
     }
 
-    const transaction = await this.#source.findTransaction(transactionId.trim())
-    if (!transaction) throw new AttestorError('TRANSACTION_NOT_FOUND', 'No payment matches this transaction ID')
-    if (transaction.status !== 'succeeded') {
-      throw new AttestorError('TRANSACTION_NOT_SETTLED', 'This payment has not been completed')
-    }
-    const payeeId =
-      transaction.payeeEmail === undefined
-        ? entityIdFor(this.#source.name, transaction.merchantId)
-        : this.#emailId(normalizeEmail(transaction.payeeEmail))
-    if (payeeId !== entityId) {
+    const transaction = await this.#source.findTransaction(transactionId)
+    if (!transaction) throw transactionNotFound()
+    requireSettled(transaction)
+    if (payeeIdOf(this.#source, transaction, this.#emailId) !== entityId) {
       throw new AttestorError('ENTITY_MISMATCH', 'This payment was made to someone else')
     }
 
-    const paidAt = Date.parse(transaction.paidAt)
-    // This is a fault in the source, not the request. The message reaches the log, so it must not name the transaction.
-    if (Number.isNaN(paidAt) || !Number.isSafeInteger(transaction.amount) || transaction.amount <= 0) {
-      throw new Error(`Payment source "${this.#source.name}" returned an invalid date or amount`)
-    }
     const payment: Payment = {
-      paymentKey: paymentKeyFor(this.#source.name, transaction.id),
+      ...paymentFacts(this.#source, transaction),
       entityId,
       reviewer: getAddress(reviewer),
-      amount: BigInt(transaction.amount),
-      currency: encodeCurrency(transaction.currency),
-      paidAt: BigInt(Math.floor(paidAt / 1000)),
-      proofType: this.#source.proofType,
       expiresAt: BigInt(Math.floor(this.#now() / 1000) + ATTESTATION_LIFETIME_SECONDS),
     }
     const signature = await this.#signer.signTypedData({

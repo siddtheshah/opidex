@@ -6,6 +6,8 @@ import test from 'node:test'
 import {
   arweaveIdFromHex,
   arweaveIdToHex,
+  deadlineOf,
+  deadlineWeekFor,
   decodeCurrency,
   encodeCurrency,
   emailLinkKeys,
@@ -14,9 +16,14 @@ import {
   hashContent,
   normalizeEmail,
   OpidexClient,
+  openReport,
   parseReviewDocument,
   paymentKeyFor,
+  ProofType,
   REVIEW_LIMITS,
+  SEALED_REPORT_BYTES,
+  sealReport,
+  type ReportedPayment,
   type ReviewDocument,
 } from '../src/index.ts'
 
@@ -109,3 +116,40 @@ test('each claim of an email has its own keys', () => {
 })
 
 const emailIdFor = (text: string) => hashContent(new TextEncoder().encode(text))
+
+const reported: ReportedPayment = {
+  paymentKey: paymentKeyFor('mock', 'pi_1'), payerId: emailIdFor('alex'), payeeId: emailIdFor('sam'),
+  amount: 42000n, currency: encodeCurrency('USD'), paidAt: 1_796_000_000n, proofType: ProofType.MockTransaction,
+}
+const seal = (payment = reported) =>
+  sealReport(payment, emailIdFor(`secret ${payment.amount}`), 'pi_1', { payer: { email: 'alex@example.com' }, payee: { email: 'sam@example.com' } })
+
+test('a sealed report opens only with the payment ID and the name of one side', async () => {
+  const report = await seal()
+  assert.equal((report.sealedReport.length - 2) / 2, SEALED_REPORT_BYTES)
+  assert.deepEqual(await openReport(report, 'pi_1', { email: 'Alex+x@example.com' }), { ...reported, role: 'payer' })
+  assert.deepEqual(await openReport(report, 'pi_1', { email: 'sam@example.com' }), { ...reported, role: 'payee' })
+  assert.equal(await openReport(report, 'pi_1', { email: 'eve@example.com' }), null)
+  assert.equal(await openReport(report, 'pi_2', { email: 'alex@example.com' }), null)
+  assert.equal(await openReport(report, 'pi_1', { merchantId: 'alex@example.com' }), null)
+  for (const visible of [reported.paymentKey, reported.payerId, reported.payeeId]) {
+    assert.ok(!JSON.stringify(report).includes(visible.slice(2)))
+  }
+})
+
+test('a report with a false public part is refused', async () => {
+  const report = await seal()
+  const open = (change: object) => openReport({ ...report, ...change }, 'pi_1', { email: 'alex@example.com' })
+  await assert.rejects(open({ deadlineWeek: report.deadlineWeek + 1 }), { message: /does not match its content/ })
+  await assert.rejects(open({ mocked: false }), { message: /does not match its content/ })
+  await assert.rejects(open({ sealedReport: '0x1234' }), { message: /wrong length/ })
+})
+
+test('reviews close 60 days after the payment, at the end of that week', () => {
+  const day = 86_400
+  for (const paidAt of [0, 1, 3 * day, 3 * day + 1, 1_796_000_000]) {
+    const end = deadlineOf(deadlineWeekFor(BigInt(paidAt)))
+    assert.equal(end % (7 * day), 0)
+    assert.ok(end >= paidAt + 60 * day && end < paidAt + 67 * day)
+  }
+})
