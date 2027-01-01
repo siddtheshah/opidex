@@ -8,9 +8,11 @@ These need a human answer. Tasks that depend on one name it.
 
 - [ ] **Launch niche**: contractors, movers or online electronics.
 - [ ] **Refunds**: may a refunded customer still post a review, and is the refund shown?
-- [ ] **Production network**: Ethereum mainnet or an L2 such as Base.
+- [x] **Production network**: Base as primary, compatible with Arbitrum One. Full launch needs at least one L2 mirror. See [ADR 0009](contracts/opidex/adrs/0009-chains-and-continuity.md).
+- [ ] **Key watchers**: which independent people or groups can block a false email signing key, and which take over if Opidex stops? See [ADR 0004](contracts/opidex/adrs/0004-linked-transaction-accounts.md#signing-keys).
+- [ ] **Manifest signers**: who signs the public list of chains and contracts, and how many signatures does it need? See [ADR 0009](contracts/opidex/adrs/0009-chains-and-continuity.md).
 - [ ] **Seller replies**: may a business answer a review, and where is the answer stored?
-- [ ] **Signing keys**: who approves changes to the list of email signing keys, and with how much notice? See [ADR 0004](contracts/opidex/adrs/0004-linked-transaction-accounts.md).
+- [x] **Signing keys**: Opidex manages the list of email signing keys first, with 7 days' notice. Independent signers take over before full launch. See [ADR 0004](contracts/opidex/adrs/0004-linked-transaction-accounts.md).
 - [ ] **Reviews of customers**: may a business review a private person, and who can see it? See [ADR 0005](contracts/opidex/adrs/0005-symmetric-review-tickets.md).
 - [ ] **Posting fees**: what does it cost to publish volume, and is it the same for card and on-chain payments? See [ADR 0006](contracts/opidex/adrs/0006-privacy-and-anonymity.md).
 
@@ -53,7 +55,10 @@ An email account connects an Opidex profile to its payments, without a trusted s
 - [ ] Using the real receipt from the section above, check whether a resent copy can be told apart, and whether the signature covers the payment ID and a tagged recipient email.
 - [ ] Decide how a merchant's ticket and a receipt for the same payment count once, without letting a merchant use up its customer's ticket.
 - [x] [Completed: Claude-Profiles] Prototype the email link proof in a browser and measure proving time. A claim takes about 15 seconds in desktop Chromium with four threads.
-- [ ] Build the registry of email signing keys, with several signers and a public delay. *Needs: Signing keys.*
+- [ ] Monitor the signing keys of Stripe and the main mail providers in DNS, and publish a dated history. Start early, to learn how often they change. Check whether `stripe.com` uses DNSSEC.
+- [ ] Build the registry of email signing keys, managed by Opidex, with a 7-day delay, blocking, suspension and takeover. Test that no change affects an existing review. *Needs: Key watchers.*
+- [ ] Hand the registry to independent signers before full launch, and test that it cannot be handed back. *Needs: Key watchers.*
+- [ ] Design open key management, where anyone can prove a key from DNS without named signers.
 - [ ] Add email links to the contract, with expiry, renewal and unlinking from either side. Settle profile recovery and the contract upgrade approach first.
 - [ ] Let customers claim tickets from receipts, following the tag in the email. Test missing, wrong and removed tags.
 - [ ] Let a cooperating merchant issue a ticket from its own address.
@@ -103,7 +108,7 @@ Businesses can publish totals, but a person's spending must never become traceab
 - [x] [Completed: Claude-Profiles] Let anyone create an unclaimed profile for an email account, and let whoever controls the account claim it. One registered profile can claim several. Use mocked mailboxes on localnet, and record how this fits ADRs 0004 to 0007.
 - [x] [Completed: Claude-Profiles] Let a complaint name its payee by email, and create the unclaimed profile if there is none. Whoever claims the profile takes over its reviews.
 - [x] [Completed: Claude-Profiles] Run `competitive-review` on email profiles and one-sided reviews, and fix all nine findings.
-- [x] [Completed: Claude-Profiles] Replace the mocked mailbox with a real proof of control: a signed message that names the claim and comes from the untagged email. The contract checks a zero-knowledge proof of it, on localnet. See [ADR 0009](contracts/opidex/adrs/0009-email-proofs.md).
+- [x] [Completed: Claude-Profiles] Replace the mocked mailbox with a real proof of control: a signed message that names the claim and comes from the untagged email. The contract checks a zero-knowledge proof of it, on localnet. See [ADR 0010](contracts/opidex/adrs/0010-email-proofs.md).
 - [ ] Try email proofs with real mail providers: load their DKIM keys, check the header length, the sender formats and that they sign with relaxed headers, and test messages that users send to themselves.
 - [ ] Get an independent audit of the email proof circuit, and drop the patch to noir-bignum once a release supports Noir 1.x.
 - [ ] Let a profile claim addresses as well as email accounts, following [ADR 0008](contracts/opidex/adrs/0008-email-profiles.md).
@@ -147,6 +152,21 @@ The current contract cannot be upgraded, so any fix or lost attestor key means a
 - [ ] Carry profiles, used payments and reviews across versions, and let the client and indexer read all versions as one history.
 - [ ] Rehearse an upgrade and an attestor key replacement on localnet, with public notice before either takes effect.
 
+## Chains and continuity
+
+Base is the primary chain, and every record can be replayed on others. Follow the draft [ADR 0009](contracts/opidex/adrs/0009-chains-and-continuity.md). Portable records must be finished before the first real review.
+
+- [ ] Check with a real bundling service that an Arweave upload's ID can be fixed before it is sent, and that the text is later found by that ID.
+- [ ] Decide how a lost, stolen or blocked attestor is replaced while old records stay valid. Settle it together with the contract upgrade approach.
+- [ ] Make reviews, profiles, handles and email claims portable: signatures without a chain ID, any sender, and no expiring approvals. The email proof's claim code names a chain and a recent block, see [ADR 0010](contracts/opidex/adrs/0010-email-proofs.md#blockers). Test replay in both directions on two local chains.
+- [ ] Let the attestor approve only one record per payment, ever. Test restarts, retries and simultaneous requests.
+- [ ] Publish the record archive, and rebuild a fresh chain from it without host access.
+- [ ] Build the open source mirroring tool, and show publicly how far each mirror is behind.
+- [ ] Read from several chains in the client, count each payment once and flag conflicts.
+- [ ] Submit a record through Ethereum, without the sequencer, on Base and Arbitrum. Record the steps and the delay.
+- [ ] Publish the signed manifest and static build in several places, and let users choose their own chain connections and gateways. *Needs: Manifest signers.*
+- [ ] Rehearse the continuity plan before full launch, then every six months. Publish the results.
+
 ## Moderation and legal
 
 - [ ] Have an internet or media lawyer review permanent storage, liability and the site's own labels before launch.
@@ -164,7 +184,7 @@ The current contract cannot be upgraded, so any fix or lost attestor key means a
 
 ## Deployment
 
-- [ ] Deploy to a public testnet with mocked payments clearly labeled, and publish the verified contract source. *Needs: Production network.*
+- [ ] Deploy to a public testnet with mocked payments clearly labeled, and publish the verified contract source. Use both Base Sepolia and Arbitrum Sepolia.
 - [ ] Refuse to run the mocked payment source on a production chain.
 - [ ] Deploy the attestor and web app with monitoring, backups and an incident guide.
 - [ ] Publish a static build that works against any gateway, so the site survives without the host.

@@ -56,7 +56,7 @@ The chain stores a keyed hash instead of the email, and hides which registered p
 3. The browser turns the signed message into a zero-knowledge proof, in the style of [ZK Email](https://zk.email). The message never leaves the device.
 4. A relay submits the proof. The contract checks it and records the claim, without learning the email or its owner.
 
-On localnet, a small mail server plays the part of the mail providers. Try `alex@example.com` with the mailbox password `mock-alex`. The signatures and proofs are real, but messages from real providers do not work yet. See [ADR 0009](contracts/opidex/adrs/0009-email-proofs.md).
+On localnet, a small mail server plays the part of the mail providers. Try `alex@example.com` with the mailbox password `mock-alex`. The signatures and proofs are real, but messages from real providers do not work yet. See [ADR 0010](contracts/opidex/adrs/0010-email-proofs.md).
 
 ## Workspace
 

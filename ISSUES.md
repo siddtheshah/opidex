@@ -10,7 +10,7 @@ These are accepted for the localnet proof of concept and block any public deploy
 | The relay stores text before the contract accepts the review | One valid attestation can pay for several uploads until it expires |
 | Nothing checks that a review is negative | Praise can be published. Ranking will handle it later, under [ADR 0003](contracts/opidex/adrs/0003-negative-only-through-ranking.md) |
 | One attestor holds the email hash key and sees every email it is asked about | A leak lets anyone test guessed emails against public profiles, and a loss makes all of them unfindable |
-| The attestor says which email belongs to a profile ID | A dishonest or stolen attestor key can connect its own email account to someone else's profile and claim it. The owner can claim it back. See [ADR 0009](contracts/opidex/adrs/0009-email-proofs.md) |
+| The attestor says which email belongs to a profile ID | A dishonest or stolen attestor key can connect its own email account to someone else's profile and claim it. The owner can claim it back. See [ADR 0010](contracts/opidex/adrs/0010-email-proofs.md) |
 | Only the localnet mail providers are known | Emails from real providers cannot claim a profile, and the list of signing keys cannot change after deployment |
 | The email proof has not been audited | A mistake in the circuit could let someone claim an email account they do not control. One line of the big-number library is patched so that it compiles |
 | Creating email profiles is free and unlimited | Anyone can use up the relay's funds, or create permanent profiles for strangers |

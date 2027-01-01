@@ -1,4 +1,4 @@
-# ADR 0009: Proving control of an email account
+# ADR 0010: Proving control of an email account
 
 ## Status
 
@@ -76,7 +76,8 @@ The registry is a Merkle tree with a leaf for each pair of sender domain and key
 - **Tricking the owner**: someone can ask an owner to send a message with their code. The subject says that it is a claim, and the owner can take the profile back.
 - **Services that repeat a subject**: a mailing list, contact form or auto-reply that sends a stranger's subject unchanged from its own email account can be made to claim that account's profile. The owner can take it back.
 - **Tagged messages**: a message from `alex+shop@example.com` cannot claim `alex@example.com`, because some providers give tagged emails to other people.
-- **Key changes**: the registry cannot change after deployment. A provider that replaces its key would lock out its accounts.
+- **Key changes**: the registry cannot change after deployment yet. A provider that replaces its key would lock out its accounts.
+- **One chain only**: a claim code names one chain and one contract and stops working after 256 blocks. [ADR 0009](0009-chains-and-continuity.md) needs claims that can be replayed on a mirror, without a chain name or an expiry.
 - **Message format**: only RSA-2048 with relaxed headers is supported, with signed headers of at most 1,024 bytes. Senders with letters outside ASCII in the email itself are not supported.
 - **Circuit mistakes**: an error in the circuit could allow false claims. It has tests for altered and misplaced input, but no audit.
 - **Slow devices**: phones are not measured. Without cross-origin isolation the browser uses one thread and is several times slower.
@@ -84,9 +85,10 @@ The registry is a Merkle tree with a leaf for each pair of sender domain and key
 ## Blockers
 
 1. **Real providers**: test messages from the main providers, including whether they sign what users send to themselves.
-2. **Key registry changes**: who approves them, and with how much notice. This is open in ADR 0004.
+2. **Key registry changes**: the rules are in [ADR 0004](0004-linked-transaction-accounts.md#signing-keys), but this contract has a fixed list.
 3. **Audit** of the circuit and of the patched library.
-4. **Gas**: 4 million gas is acceptable on an L2 but expensive on Ethereum mainnet. The production network is undecided.
+4. **Portable claims**: replace the chain, contract and block hash in the claim code, so that ADR 0009 can replay claims. Another way is then needed to stop someone with brief access to a mailbox from collecting messages for later.
+5. **Cost**: measure what 4 million gas costs on Base and on its mirror.
 
 ## Consequences
 
