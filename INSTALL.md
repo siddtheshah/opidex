@@ -8,6 +8,8 @@
 
 npm installs everything else at pinned versions: the Solidity compiler, [anvil](https://getfoundry.sh/anvil/overview) (a local Ethereum node) and [arlocal](https://github.com/textury/arlocal) (a local Arweave gateway).
 
+The email proof also needs about 8 MB of public data from the [Aztec Ignition ceremony](https://github.com/AztecProtocol/ignition-verification). It is downloaded once, checked against a pinned hash and kept in `packages/email-proof/points`.
+
 ## Set up
 
 ```bash
@@ -26,13 +28,14 @@ git submodule update --init
 npm run localnet:setup
 ```
 
-This starts both chains and the attestor, deploys the contract, and opens profiles for Northwind Movers and Brightline Contracting. Press Ctrl+C to stop. Every start on the same ports is a clean slate: chain data, the attestor key and the Arweave wallet are all replaced.
+This starts both chains, the attestor and the mail server, deploys the contract, and opens profiles for Northwind Movers and Brightline Contracting. Press Ctrl+C to stop. Every start on the same ports is a clean slate: chain data, the attestor key, the mail signing keys and the Arweave wallet are all replaced.
 
 | Service | Default URL | Override |
 | --- | --- | --- |
 | Ethereum (anvil) | `http://127.0.0.1:8545` | `OPIDEX_RPC_PORT` |
 | Arweave (arlocal) | `http://127.0.0.1:1984` | `OPIDEX_ARWEAVE_PORT` |
 | Attestor | `http://127.0.0.1:8788` | `OPIDEX_ATTESTOR_PORT` |
+| Mail | `http://127.0.0.1:8789` | `OPIDEX_MAIL_PORT` |
 
 To change a port, copy `.env.example` to `.env`. The web app reads the same file.
 
@@ -49,11 +52,11 @@ To change a port, copy `.env.example` to `.env`. The web app reads the same file
 
 Edit [`fixtures/localnet/transactions.json`](fixtures/localnet/transactions.json) and restart the localnet to add more.
 
-## Mocked mailboxes
+## Localnet mailboxes
 
-Anyone can create a profile for any email account. To claim one, enter the mailbox's access code. It stands in for real proof that you control the account.
+Anyone can create a profile for any email account. To claim one, send the message that the app asks for. The localnet mail server sends it for you when you enter the mailbox's password, and signs it like a real provider. Your browser then makes the proof, which takes about 15 seconds.
 
-| Email account | Access code |
+| Email account | Password |
 | --- | --- |
 | `alex@example.com` | `mock-alex` |
 | `alex@work.example` | `mock-alex-work` |
@@ -78,4 +81,7 @@ To use a Chromium you already have, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` in
 
 - **"Localnet is not reachable" in the web app:** start `npm run localnet:setup` and reload. If you changed ports, restart `npm run dev` too.
 - **A port is already in use:** setup stops with an error and leaves the other localnet alone. Stop the other process or set a different port in `.env`.
+- **"Downloading the proving points failed":** the first run needs to reach `aztec-ignition.s3.amazonaws.com`. Behind a proxy, set `NODE_USE_ENV_PROXY=1`.
+- **A proof is very slow:** the browser is using one thread. Open the app at the URL that Vite prints, not through another server.
+- **"The committed circuit was built from its current source" fails:** run `npm run circuit:build` and commit both generated files.
 - **"The committed ABI matches the contract source" fails:** run `npm run contracts:build` and commit the updated file.

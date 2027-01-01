@@ -14,8 +14,9 @@
     "dev": "npm run dev --workspace=@opidex/web",
     "build": "npm run build --workspace=@opidex/web",
     "contracts:build": "npm run build --workspace=@opidex/contracts",
+    "circuit:build": "npm run build --workspace=@opidex/email-proof",
     "localnet:setup": "node --env-file-if-exists=.env scripts/localnet/setup.ts",
-    "localnet:verify": "node --test scripts/localnet/checkpoint.test.ts",
+    "localnet:verify": "node --test scripts/localnet/*.test.ts",
     "test": "npm run test --workspaces --if-present && npm run localnet:verify",
     "test:e2e": "playwright test",
     "typecheck": "tsc -p tsconfig.json && npm run typecheck --workspace=@opidex/web"
@@ -27,10 +28,13 @@
     "@foundry-rs/anvil": "1.7.1",
     "@opidex/attestor": "0.1.0",
     "@opidex/contracts": "0.1.0",
+    "@opidex/email-proof": "0.1.0",
     "@opidex/protocol": "0.1.0",
     "@playwright/test": "^1.55.0",
     "@types/node": "^22.0.0",
+    "@types/nodemailer": "^8.0.2",
     "arlocal": "1.1.66",
+    "nodemailer": "^11.4.1",
     "typescript": "~5.9.0",
     "viem": "^2.58.0"
   }

@@ -6,6 +6,16 @@ export const opidexAbi = [
         "internalType": "address",
         "name": "attestor_",
         "type": "address"
+      },
+      {
+        "internalType": "contract IEmailVerifier",
+        "name": "emailVerifier_",
+        "type": "address"
+      },
+      {
+        "internalType": "bytes32",
+        "name": "emailKeyRoot_",
+        "type": "bytes32"
       }
     ],
     "stateMutability": "nonpayable",
@@ -19,6 +29,11 @@ export const opidexAbi = [
   {
     "inputs": [],
     "name": "AttestationExpired",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "ClaimCodeExpired",
     "type": "error"
   },
   {
@@ -64,6 +79,16 @@ export const opidexAbi = [
   {
     "inputs": [],
     "name": "InvalidEmailProfile",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "InvalidEmailProof",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "InvalidEmailVerifier",
     "type": "error"
   },
   {
@@ -319,6 +344,40 @@ export const opidexAbi = [
   {
     "inputs": [
       {
+        "internalType": "bytes32",
+        "name": "emailId",
+        "type": "bytes32"
+      },
+      {
+        "internalType": "bytes32",
+        "name": "commitment",
+        "type": "bytes32"
+      },
+      {
+        "internalType": "uint64",
+        "name": "claimNumber",
+        "type": "uint64"
+      },
+      {
+        "internalType": "uint64",
+        "name": "anchorBlock",
+        "type": "uint64"
+      }
+    ],
+    "name": "claimCode",
+    "outputs": [
+      {
+        "internalType": "bytes32",
+        "name": "",
+        "type": "bytes32"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
         "components": [
           {
             "internalType": "bytes32",
@@ -336,14 +395,14 @@ export const opidexAbi = [
             "type": "uint64"
           },
           {
-            "internalType": "enum Opidex.EmailProofType",
-            "name": "proofType",
-            "type": "uint8"
+            "internalType": "uint64",
+            "name": "anchorBlock",
+            "type": "uint64"
           },
           {
-            "internalType": "uint64",
-            "name": "expiresAt",
-            "type": "uint64"
+            "internalType": "bytes32",
+            "name": "blindedEmail",
+            "type": "bytes32"
           }
         ],
         "internalType": "struct Opidex.EmailClaim",
@@ -353,6 +412,11 @@ export const opidexAbi = [
       {
         "internalType": "bytes",
         "name": "signature",
+        "type": "bytes"
+      },
+      {
+        "internalType": "bytes",
+        "name": "proof",
         "type": "bytes"
       }
     ],
@@ -405,6 +469,32 @@ export const opidexAbi = [
     "type": "function"
   },
   {
+    "inputs": [],
+    "name": "emailKeyRoot",
+    "outputs": [
+      {
+        "internalType": "bytes32",
+        "name": "",
+        "type": "bytes32"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "emailVerifier",
+    "outputs": [
+      {
+        "internalType": "contract IEmailVerifier",
+        "name": "",
+        "type": "address"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
     "inputs": [
       {
         "internalType": "bytes32",
@@ -445,11 +535,6 @@ export const opidexAbi = [
             "internalType": "uint64",
             "name": "linkExpiresAt",
             "type": "uint64"
-          },
-          {
-            "internalType": "enum Opidex.EmailProofType",
-            "name": "proofType",
-            "type": "uint8"
           },
           {
             "internalType": "address",
@@ -571,11 +656,6 @@ export const opidexAbi = [
             "internalType": "uint64",
             "name": "linkExpiresAt",
             "type": "uint64"
-          },
-          {
-            "internalType": "enum Opidex.EmailProofType",
-            "name": "proofType",
-            "type": "uint8"
           },
           {
             "internalType": "address",

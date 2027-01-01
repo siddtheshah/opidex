@@ -4,12 +4,13 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
+    "dev": "npm run points --workspace=@opidex/email-proof --prefix ../.. && vite",
+    "build": "npm run points --workspace=@opidex/email-proof --prefix ../.. && vite build",
     "preview": "vite preview",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@opidex/email-proof": "0.1.0",
     "@opidex/protocol": "0.1.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",

@@ -47,27 +47,37 @@ A profile can also belong to an email account. Anyone can create one for any ema
 
 Reviews belong to the profile. A customer can complain about someone who has never joined, which creates the unclaimed profile, and whoever claims it later takes over its complaints.
 
-The chain stores a keyed hash instead of the email, and hides which registered profile holds it unless the owner makes that public. Mailboxes are mocked for now. Try `alex@example.com` with the code `mock-alex`, and see [ADR 0008](contracts/opidex/adrs/0008-email-profiles.md) for the design.
+The chain stores a keyed hash instead of the email, and hides which registered profile holds it unless the owner makes that public. See [ADR 0008](contracts/opidex/adrs/0008-email-profiles.md) for the design.
+
+### How an email account is claimed
+
+1. The app shows a subject line that names the claim. The owner sends a message with it from the email account.
+2. The mail provider signs the message, as providers do for all outgoing mail (DKIM).
+3. The browser turns the signed message into a zero-knowledge proof, in the style of [ZK Email](https://zk.email). The message never leaves the device.
+4. A relay submits the proof. The contract checks it and records the claim, without learning the email or its owner.
+
+On localnet, a small mail server plays the part of the mail providers. Try `alex@example.com` with the mailbox password `mock-alex`. The signatures and proofs are real, but messages from real providers do not work yet. See [ADR 0010](contracts/opidex/adrs/0010-email-proofs.md).
 
 ## Workspace
 
 | Package | Path | Purpose |
 | --- | --- | --- |
 | `@opidex/web` | [`apps/web`](apps/web) | React app for profiles, email claims and reviews |
-| `@opidex/attestor` | [`services/attestor`](services/attestor) | Checks payments and mailboxes, signs records, and relays text to Arweave and email claims to Ethereum |
+| `@opidex/attestor` | [`services/attestor`](services/attestor) | Checks payments, signs records, and relays text to Arweave and email claims to Ethereum |
 | `@opidex/protocol` | [`packages/protocol`](packages/protocol) | Shared types, hashing, review format and client |
+| `@opidex/email-proof` | [`packages/email-proof`](packages/email-proof) | Circuit and prover for signed emails |
 | `@opidex/contracts` | [`contracts/opidex`](contracts/opidex) | Solidity contract and [design decisions](contracts/opidex/adrs/README.md) |
 
-[`scripts/localnet`](scripts/localnet) runs the whole stack and holds the end-to-end checkpoint test. Mocked payments are in [`fixtures/localnet`](fixtures/localnet/transactions.json), along with the mocked mailboxes.
+[`scripts/localnet`](scripts/localnet) runs the whole stack and holds the end-to-end checkpoint test. Mocked payments are in [`fixtures/localnet`](fixtures/localnet/transactions.json), along with the localnet mailboxes.
 
 ## Checks
 
 | Command | Covers |
 | --- | --- |
-| `npm test` | Every package, then the full review flow on fresh local chains |
-| `npm run localnet:verify` | Only the full review flow |
+| `npm test` | Every package, then the review and email flows on fresh local chains |
+| `npm run localnet:verify` | Only the review and email flows |
 | `npm run typecheck` | All TypeScript |
-| `npm run test:e2e` | The review flow in a browser |
+| `npm run test:e2e` | The review and email flows in a browser |
 
 [CI](.github/workflows/ci.yml) runs all of these, plus the production build, on every pull request and on every push to `main` and `next-release`.
 

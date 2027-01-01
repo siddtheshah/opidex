@@ -6,8 +6,7 @@ Claim and complete items as described in [AGENTS.md](AGENTS.md). Open findings a
 
 Set by the project owner. Finish each step before starting the next.
 
-1. **Email profiles work end to end on localnet.** Creating, claiming and one-sided reviews are on `next-release`, with a mocked mailbox check. The real check is built in [pull request 5](https://github.com/siddtheshah/opidex/pull/5) and not merged yet.
-   - [ ] Bring pull request 5 up to date with `next-release`. Renumber its email proof record to ADR 0010, because 0009 is now [chains and continuity](contracts/opidex/adrs/0009-chains-and-continuity.md), and fix the links to it.
+1. **Email profiles work end to end on localnet.** Done: creating, claiming with a real email proof, and one-sided reviews.
 2. **Transaction reports match the other ADRs.** Start with the portability check under [Chains and continuity](#chains-and-continuity), then the blockers under [Transaction reports](#transaction-reports).
 
 ## Decisions for the project owner
@@ -64,9 +63,9 @@ An email account connects an Opidex profile to its payments, without a trusted s
 
 - [ ] Using the real receipt from the section above, check whether a resent copy can be told apart, and whether the signature covers the payment ID and a tagged recipient email.
 - [ ] Decide how a merchant's ticket and a receipt for the same payment count once, without letting a merchant use up its customer's ticket.
-- [ ] Prototype the email link proof in a browser. Measure proving time, and test whether providers sign messages that users send to themselves.
+- [x] [Completed: Claude-Profiles] Prototype the email link proof in a browser and measure proving time. A claim takes about 15 seconds in desktop Chromium with four threads.
 - [ ] Monitor the signing keys of Stripe and the main mail providers in DNS, and publish a dated history. Start early, to learn how often they change. Check whether `stripe.com` uses DNSSEC.
-- [ ] Build the registry of email signing keys, managed by Opidex, with a 7-day delay, blocking, suspension and takeover. Claims must read it instead of the key list fixed at deployment in pull request 5. Test that no change affects an existing review. *Needs: Key watchers.*
+- [ ] Build the registry of email signing keys, managed by Opidex, with a 7-day delay, blocking, suspension and takeover. Claims must read it instead of the key list fixed at deployment. Test that no change affects an existing review. *Needs: Key watchers.*
 - [ ] Hand the registry to independent signers before full launch, and test that it cannot be handed back. *Needs: Key watchers.*
 - [ ] Design open key management, where anyone can prove a key from DNS without named signers.
 - [x] [Completed: Claude-Profiles] Add email links to the contract, with expiry, renewal and unlinking from either side. Built as hidden claims, see [ADR 0008](contracts/opidex/adrs/0008-email-profiles.md).
@@ -117,7 +116,9 @@ Businesses can publish totals, but a person's spending must never become traceab
 - [x] [Completed: Claude-Profiles] Let anyone create an unclaimed profile for an email account, and let whoever controls the account claim it. One registered profile can claim several. Use mocked mailboxes on localnet, and record how this fits ADRs 0004 to 0007.
 - [x] [Completed: Claude-Profiles] Let a complaint name its payee by email, and create the unclaimed profile if there is none. Whoever claims the profile takes over its reviews.
 - [x] [Completed: Claude-Profiles] Run `competitive-review` on email profiles and one-sided reviews, and fix all nine findings.
-- [ ] Replace the mocked mailbox with a real proof of control: a signed message that names the claim and comes from the untagged email.
+- [x] [Completed: Claude-Profiles] Replace the mocked mailbox with a real proof of control: a signed message that names the claim and comes from the untagged email. The contract checks a zero-knowledge proof of it, on localnet. See [ADR 0010](contracts/opidex/adrs/0010-email-proofs.md).
+- [ ] Try email proofs with real mail providers: load their DKIM keys, check the header length, the sender formats and that they sign with relaxed headers, and test messages that users send to themselves.
+- [ ] Get an independent audit of the email proof circuit, and drop the patch to noir-bignum once a release supports Noir 1.x.
 - [ ] Let a profile claim addresses as well as email accounts, with a signature from each, following [ADR 0008](contracts/opidex/adrs/0008-email-profiles.md).
 - [ ] Limit how fast anyone can look up emails and create email profiles, without recording who asked.
 - [ ] Prove a payee's email from real payment evidence. Mocked payments can already name one.
@@ -167,7 +168,7 @@ Base is the primary chain, and every record can be replayed on others. Follow th
 - [ ] Decide how a lost, stolen or blocked attestor is replaced while old records stay valid. Settle it together with the contract upgrade approach.
 - [ ] Revise ADRs 0004 to 0007 to meet the portability rules in ADR 0009, before building any of them.
 - [ ] Make reviews, profiles and handles portable: signatures without a chain ID, any sender, no expiring approvals, and reviews without a registered handle. Test replay in both directions on two local chains.
-- [ ] Make email claims portable. The code in the claim email now names one chain, one contract and a recent block, so a claim cannot be replayed on a mirror. Decide what replaces the block as proof that the email is recent, and count the 365 days from the signed date. Publishing a claim must also work from any sender.
+- [ ] Make email claims portable. The code in the claim email now names one chain, one contract and a recent block, so a claim cannot be replayed on a mirror. See [ADR 0010](contracts/opidex/adrs/0010-email-proofs.md#blockers). Decide what replaces the block as proof that the email is recent, and count the 365 days from the signed date. Publishing a claim must also work from any sender.
 - [ ] Let reviewers save their own signed record and submit it without Opidex.
 - [ ] Run the contract tests against the rules of both Base and Arbitrum in CI.
 - [ ] Let the attestor approve only one record per payment, ever. Test restarts, retries and simultaneous requests.

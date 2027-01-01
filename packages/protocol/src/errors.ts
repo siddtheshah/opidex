@@ -7,6 +7,7 @@ export type AttestorErrorCode =
   | 'INVALID_ATTESTATION'
   | 'EMAIL_NOT_VERIFIED'
   | 'CLAIM_CONFLICT'
+  | 'CLAIM_EXPIRED'
   | 'EMAIL_NOT_CLAIMED'
   | 'WRONG_EMAIL_OWNER'
   | 'NOT_FOUND'

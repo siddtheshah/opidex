@@ -7,6 +7,8 @@ artifacts/
 !.env.example
 # Data from the local Arweave gateway.
 .localnet/
+# Public points for the email proof. See packages/email-proof/src/points.ts.
+packages/email-proof/points/
 playwright-report/
 test-results/
 .DS_Store
