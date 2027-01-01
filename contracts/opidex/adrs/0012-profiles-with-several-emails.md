@@ -44,6 +44,14 @@ A review that counts for two profiles is still one review. Totals over several p
 
 A [transaction report](0011-reporting-on-localnet.md) names profile IDs of emails, and these never change. Whoever can read a report looks up who holds those emails now.
 
+### What a real Gmail message showed
+
+Tested on 2027-01-01 with `npm run localnet:email-test`. This answers part of blocker 1 in ADR 0010.
+
+- Gmail signs with RSA-2048 and relaxed headers. The signed headers of a short message are 667 bytes, and the limit is 1,024.
+- Gmail does not sign a message in the sender's own inbox. A claimant has to send it to another mailbox and use the copy from there, or the copy in the failure notice of an address that cannot receive mail.
+- Gmail had replaced its signing key. A fixed list of keys soon refuses honest claims, so the registry of [ADR 0004](0004-linked-transaction-accounts.md#signing-keys) is needed before launch.
+
 ## Alternatives
 
 - **Hidden until published**: keeps ADR 0008's privacy, but an owner could show only the good emails.
