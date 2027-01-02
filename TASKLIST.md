@@ -156,7 +156,7 @@ The review score comes from complaints compared with transactions, never from st
 
 - [ ] Specify the review score, by transaction count and by value, adjusted for sample size. One complaint in 2 sales must not rank like 500 in 1,000. Publish the formula and test edge cases.
 - [ ] Build an indexer that rebuilds all profiles, reviews and rankings from chain data alone, so anyone can check or host them.
-- [ ] Filter, sort and search profiles by review score through the indexer and client.
+- [ ] [Claimed: Claude-Search | Deadline: 2027-01-02T07:35:22Z] Filter, sort and search profiles by review score, reading an on-chain index that each review updates.
 - [ ] Show the ratio of reviewed volume to total volume on official profiles. Keep "volume undisclosed" on unofficial ones.
 - [ ] Show a seller's complaint rate beside the rate of the whole quarter's pool. Test small and polluted pools.
 - [ ] Enforce negative-only reviews through the ranking protocol. Specify how praise and off-topic text are detected and kept out of rankings, since nobody can delete them. Follow [ADR 0003](contracts/opidex/adrs/0003-negative-only-through-ranking.md).
