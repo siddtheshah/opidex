@@ -12,8 +12,9 @@ import {
   recordDomain,
   reportTypes,
   SEALED_REPORT_BYTES,
+  ticketTypes,
   type EmailClaim,
-  type Payment,
+  type ReviewTicket,
   type SealedReport,
 } from '@opidex/protocol'
 import {
@@ -52,6 +53,8 @@ let chain: ReturnType<typeof connect>
 let chainId: number
 let reviewer: Address
 let other: Address
+/** Writes the reviews of emails that the other two hold. */
+let critic: Address
 let contract: Address
 let verifier: Address
 
@@ -65,7 +68,7 @@ before(async () => {
   anvil = await startAnvil()
   chain = connect(anvil.url)
   chainId = await chain.getChainId()
-  ;[reviewer, other] = (await chain.getAddresses()) as [Address, Address]
+  ;[reviewer, other, critic] = (await chain.getAddresses()) as [Address, Address, Address]
 })
 after(() => anvil.stop())
 
@@ -97,28 +100,26 @@ async function openEntity(name = 'Northwind Movers', signer = attestor) {
   await chain.waitForTransactionReceipt({ hash: await chain.writeContract({ ...request, chain: null }) })
 }
 
-async function payment(overrides: Partial<Payment> = {}): Promise<Payment> {
-  const { timestamp } = await chain.getBlock()
-  return {
-    paymentKey: paymentKeyFor('mock', 'pi_1'),
-    entityId,
-    reviewer,
-    amount: 128000n,
-    currency: encodeCurrency('USD'),
-    paidAt: 1_700_000_000n,
-    proofType: ProofType.MockTransaction,
-    expiresAt: timestamp + 900n,
-    ...overrides,
-  }
-}
+/** The email that pays in these tests. */
+const payerId: Hex = `0x${'e9'.repeat(32)}`
 
-const sign = (message: Payment, signer = attestor, verifyingContract = contract) =>
-  signer.signTypedData({
-    domain: attestationDomain(chainId, verifyingContract), types: attestationTypes, primaryType: 'Payment', message,
-  })
+/** The ticket of a payment from the reviewer's email to the business, which `allowReviews` reports. */
+const ticket = (overrides: Partial<ReviewTicket> = {}): ReviewTicket => ({
+  id: paymentKeyFor('mock', 'pi_1'),
+  reportId: report.reportId,
+  payerId,
+  payeeId: entityId,
+  amount: 100000n,
+  currency: encodeCurrency('USD'),
+  proofType: ProofType.MockTransaction,
+  ...overrides,
+})
+
+const sign = (message: ReviewTicket, signer = attestor, environment = ENVIRONMENT) =>
+  signer.signTypedData({ domain: recordDomain(environment), types: ticketTypes, primaryType: 'ReviewTicket', message })
 
 async function submit(
-  message: Payment,
+  message = ticket(),
   { signature, account = reviewer, content = CONTENT_HASH }: { signature?: Hex; account?: Address; content?: Hex } = {},
 ) {
   const { request } = await chain.simulateContract({
@@ -129,6 +130,16 @@ async function submit(
     args: [message, signature ?? (await sign(message)), ARWEAVE_ID, content],
   })
   await chain.waitForTransactionReceipt({ hash: await chain.writeContract({ ...request, chain: null }) })
+}
+
+const currentWeek = async () => Number((await chain.getBlock()).timestamp / 604_800n)
+
+/** Reports the payment, with two years left to review it, and gives the email that paid to a registered profile. */
+async function allowReviews(owner = reviewer) {
+  await register(owner, owner === critic ? 'critic' : 'casey_01')
+  const message = { ...report, deadlineWeek: (await currentWeek()) + 104 }
+  await submitReport(message, await signReport(message))
+  await claimEmail(await emailClaim({ emailId: payerId }), { owner })
 }
 
 const revertsWith = (name: string) => (error: unknown) => {
@@ -142,27 +153,31 @@ test('the committed ABI matches the contract source', () => {
   assert.equal(readCommittedAbiModule(), renderAbiModule(compiled.abi))
 })
 
-test('a registered customer publishes one review against an entity', async () => {
-  await register(reviewer, 'casey_01')
+test('whoever holds the email that paid publishes one review against an entity', async () => {
+  await allowReviews()
   await openEntity()
-  await submit(await payment())
+  await submit()
 
   const read = { address: contract, abi: opidexAbi } as const
   const [review] = await chain.readContract({ ...read, functionName: 'listReviews', args: [entityId, 0n, 10n] })
   assert.equal(review?.reviewer, reviewer)
-  assert.equal(review?.amount, 128000n)
+  assert.equal(review?.ticketId, ticket().id)
+  assert.equal(review?.amount, 100000n)
+  assert.equal(review?.deadlineWeek, (await currentWeek()) + 104)
   assert.equal(review?.arweaveTxId, ARWEAVE_ID)
   assert.equal(review?.contentHash, CONTENT_HASH)
   const entity = await chain.readContract({ ...read, functionName: 'getEntity', args: [entityId] })
   assert.equal(entity.reviewCount, 1n)
+  const [event] = await chain.getContractEvents({ ...read, eventName: 'ReviewSubmitted', fromBlock: 0n, strict: true })
+  assert.equal(event?.args.reportId, report.reportId)
 })
 
 test('reviewed volume is kept separately per currency', async () => {
-  await register(reviewer, 'casey_01')
+  await allowReviews()
   await openEntity()
-  await submit(await payment({ amount: 100n }))
-  await submit(await payment({ amount: 50n, paymentKey: paymentKeyFor('mock', 'pi_2') }))
-  await submit(await payment({ amount: 7n, paymentKey: paymentKeyFor('mock', 'pi_3'), currency: encodeCurrency('EUR') }))
+  await submit(ticket({ amount: 100n }))
+  await submit(ticket({ amount: 50n, id: paymentKeyFor('mock', 'pi_2') }))
+  await submit(ticket({ amount: 7n, id: paymentKeyFor('mock', 'pi_3'), currency: encodeCurrency('EUR') }))
   const volume = (code: string) =>
     chain.readContract({
       address: contract, abi: opidexAbi, functionName: 'reviewedVolume', args: [entityId, encodeCurrency(code)],
@@ -171,48 +186,102 @@ test('reviewed volume is kept separately per currency', async () => {
   assert.equal(await volume('EUR'), 7n)
 })
 
-test('a payment cannot be reviewed twice, even by another profile', async () => {
-  await register(reviewer, 'casey_01')
-  await register(other, 'jordan')
+test('a payment cannot be reviewed twice, even after a correction or by the next holder of the email', async () => {
+  await allowReviews()
   await openEntity()
-  await submit(await payment())
-  await assert.rejects(submit(await payment()), revertsWith('PaymentAlreadyReviewed'))
-  await assert.rejects(submit(await payment({ reviewer: other }), { account: other }), revertsWith('PaymentAlreadyReviewed'))
+  await submit()
+  await assert.rejects(submit(), revertsWith('PaymentAlreadyReviewed'))
+  // A corrected payment has another report, but the same ticket ID.
+  const corrected = { ...report, reportId: `0x${'a2'.repeat(32)}`, deadlineWeek: (await currentWeek()) + 1 } as const
+  await submitReport(corrected, await signReport(corrected))
+  await assert.rejects(submit(ticket({ reportId: corrected.reportId, amount: 90000n })), revertsWith('PaymentAlreadyReviewed'))
+  await register(other, 'jordan')
+  await claimEmail(await emailClaim({ emailId: payerId, claimNumber: 2n }), { owner: other })
+  await assert.rejects(submit(ticket(), { account: other }), revertsWith('PaymentAlreadyReviewed'))
 })
 
-test('only a current attestation issued to the caller for this contract is accepted', async () => {
-  await register(reviewer, 'casey_01')
-  await register(other, 'jordan')
+test('a ticket is accepted only as the attestor signed it, in this environment', async () => {
+  await allowReviews()
   await openEntity()
-  const valid = await payment()
-
+  const valid = ticket()
   await assert.rejects(submit(valid, { signature: await sign(valid, impostor) }), revertsWith('InvalidAttestation'))
   await assert.rejects(submit(valid, { signature: '0x1234' }), revertsWith('InvalidAttestation'))
-  await assert.rejects(submit(valid, { signature: await sign(valid, attestor, other) }), revertsWith('InvalidAttestation'))
-  await assert.rejects(submit(valid, { account: other }), revertsWith('WrongReviewer'))
-  await assert.rejects(submit(await payment({ expiresAt: 1n })), revertsWith('AttestationExpired'))
+  const elsewhere = await sign(valid, attestor, environmentSalt('production'))
+  await assert.rejects(submit(valid, { signature: elsewhere }), revertsWith('InvalidAttestation'))
 
   const signature = await sign(valid)
-  const altered: Partial<Payment>[] = [
+  const altered: Partial<ReviewTicket>[] = [
+    { id: paymentKeyFor('mock', 'pi_other') },
+    { reportId: `0x${'a2'.repeat(32)}` },
+    { payerId: emailId },
+    { payeeId: emailId },
     { amount: 1n },
     { currency: encodeCurrency('EUR') },
-    { paidAt: 1n },
     { proofType: ProofType.StripeReceipt },
-    { paymentKey: paymentKeyFor('mock', 'pi_other') },
-    { expiresAt: valid.expiresAt + 1n },
   ]
   for (const change of altered) {
     await assert.rejects(submit({ ...valid, ...change }, { signature }), revertsWith('InvalidAttestation'))
   }
 })
 
-test('a review needs a registered profile, an open profile, a payment and content', async () => {
-  await assert.rejects(submit(await payment()), revertsWith('NotRegistered'))
-  await register(reviewer, 'casey_01')
-  await assert.rejects(submit(await payment()), revertsWith('UnknownEntity'))
+test('a review needs a report whose deadline has not passed', async () => {
+  await allowReviews()
   await openEntity()
-  await assert.rejects(submit(await payment({ amount: 0n })), revertsWith('InvalidPayment'))
-  await assert.rejects(submit(await payment(), { content: `0x${'00'.repeat(32)}` }), revertsWith('InvalidContent'))
+  const closing = { ...report, reportId: `0x${'a2'.repeat(32)}`, deadlineWeek: (await currentWeek()) + 1 } as const
+  const late = ticket({ reportId: closing.reportId })
+  await assert.rejects(submit(late), revertsWith('NotReported'))
+  await submitReport(closing, await signReport(closing))
+  const snapshot = await chain.snapshot()
+  try {
+    const deadline = BigInt(closing.deadlineWeek) * 604_800n
+    await chain.setNextBlockTimestamp({ timestamp: deadline })
+    await chain.mine({ blocks: 1 })
+    await assert.rejects(submit(late), revertsWith('ReviewsClosed'))
+  } finally {
+    await chain.revert({ id: snapshot })
+  }
+  await submit(late)
+})
+
+test('only a profile that holds the email that paid now can review', async () => {
+  await allowReviews()
+  await openEntity()
+  await assert.rejects(submit(ticket(), { account: other }), revertsWith('PayerEmailNotHeld'))
+  await register(other, 'jordan')
+  await assert.rejects(submit(ticket(), { account: other }), revertsWith('PayerEmailNotHeld'))
+  await releaseEmail(reviewer, payerId)
+  await assert.rejects(submit(), revertsWith('PayerEmailNotHeld'))
+  await claimEmail(await emailClaim({ emailId: payerId, claimNumber: 2n }))
+  const snapshot = await chain.snapshot()
+  try {
+    await expireLinks()
+    await assert.rejects(submit(), revertsWith('PayerEmailNotHeld'))
+  } finally {
+    await chain.revert({ id: snapshot })
+  }
+  await submit()
+})
+
+test('a payment between two emails of one profile cannot be reviewed', async () => {
+  await allowReviews()
+  await claimEmail(await emailClaim())
+  const own = ticket({ payeeId: emailId })
+  await assert.rejects(submit(own), revertsWith('SelfReview'))
+  // Once someone else proves control of the email that was paid, it is a payment between two profiles.
+  await register(other, 'jordan')
+  await claimEmail(await emailClaim({ claimNumber: 2n }), { owner: other })
+  await submit(own)
+})
+
+test('a review needs an open profile, a rounded amount and content', async () => {
+  await allowReviews()
+  await assert.rejects(submit(), revertsWith('UnknownEntity'))
+  await openEntity()
+  for (const amount of [0n, 11n, 128000n, 100001n]) {
+    await assert.rejects(submit(ticket({ amount })), revertsWith('InvalidTicket'))
+  }
+  await assert.rejects(submit(ticket({ id: zeroHash })), revertsWith('InvalidTicket'))
+  await assert.rejects(submit(ticket(), { content: zeroHash }), revertsWith('InvalidContent'))
 })
 
 test('profiles need an attested name and open once', async () => {
@@ -232,9 +301,9 @@ test('handles are unique, permanent and limited to a safe alphabet', async () =>
 })
 
 test('lists return partial and empty pages at the end', async () => {
-  await register(reviewer, 'casey_01')
+  await allowReviews()
   await openEntity()
-  await submit(await payment())
+  await submit()
   const page = (offset: bigint, limit: bigint) =>
     chain.readContract({
       address: contract, abi: opidexAbi, functionName: 'listReviews', args: [entityId, offset, limit],
@@ -309,7 +378,7 @@ const registerBoth = async () => {
 
 /** Publishes the nth review of this test, about an email. */
 const reviewEmail = async (n: number, id = emailId) =>
-  submit(await payment({ entityId: id, paymentKey: paymentKeyFor('mock', `pi_${n}`) }))
+  submit(ticket({ payeeId: id, id: paymentKeyFor('mock', `pi_${n}`) }), { account: critic })
 
 async function expireLinks() {
   await chain.increaseTime({ seconds: LINK_LIFETIME + 1 })
@@ -331,6 +400,7 @@ test('a registered profile collects several emails, each with the reviews it alr
   const claim = await emailClaim()
   await assert.rejects(claimEmail(claim), revertsWith('NotRegistered'))
   await registerBoth()
+  await allowReviews(critic)
   await openEmail()
   await reviewEmail(1)
   await claimEmail(await emailClaim())
@@ -408,6 +478,7 @@ test('the attestor, verifier and signing keys are required at deployment', async
 
 test('a new proof of control moves an email with its reviews, and an old proof cannot bring it back', async () => {
   await registerBoth()
+  await allowReviews(critic)
   const first = await emailClaim()
   const [signature, proof] = [await bind(first), await proofOf(first)]
   await claimEmail(first, { signature, proof })
@@ -428,6 +499,7 @@ test('a new proof of control moves an email with its reviews, and an old proof c
 
 test('releasing an email keeps its reviews so far on the profile, and later ones off it', async () => {
   await registerBoth()
+  await allowReviews(critic)
   await assert.rejects(releaseEmail(reviewer), revertsWith('EmailNotClaimed'))
   await claimEmail(await emailClaim())
   await reviewEmail(1)
@@ -442,6 +514,7 @@ test('releasing an email keeps its reviews so far on the profile, and later ones
 
 test('an expired email leaves the profile until it is proven again', async () => {
   await registerBoth()
+  await allowReviews(critic)
   await claimEmail(await emailClaim())
   await claimEmail(await emailClaim({ emailId: secondEmail }))
   await reviewEmail(1)
@@ -454,6 +527,7 @@ test('an expired email leaves the profile until it is proven again', async () =>
     await assert.rejects(releaseEmail(reviewer), revertsWith('EmailNotClaimed'))
     assert.deepEqual(await heldEmails(reviewer), [[emailId, 1n, false], [secondEmail, 1n, false]])
 
+    await claimEmail(await emailClaim({ emailId: payerId, claimNumber: 2n }), { owner: critic })
     // Reviews after the expiry do not count for the last owner, unless they prove control again.
     await reviewEmail(3)
     await reviewEmail(4)

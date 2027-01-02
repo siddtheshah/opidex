@@ -4,10 +4,12 @@ import {
   encodeReportedPayment,
   normalizeEmail,
   recordDomain,
+  reportIdFor,
   reportTypes,
   sealReport,
   type ReportedPayment,
   type ReportParty,
+  type ReportRole,
 } from '@opidex/protocol'
 import { hexToBytes, type Hex, type LocalAccount } from 'viem'
 import type { EmailHasher } from './email-hasher.ts'
@@ -20,10 +22,22 @@ export interface ReportServiceOptions {
   /** See `environmentSalt`. Must match the contract's. */
   environment: Hex
   emailId: EmailHasher
-  /** A 32-byte secret. With another key, the same payment would get a second report. */
+  /** A 32-byte secret. With another key, the same payment would get a second report and a second ticket. */
   reportKey: Uint8Array
   source: PaymentSource
   relay: ReportRelay
+}
+
+/** A payment as its source describes it now. */
+export interface FoundPayment {
+  transaction: SourceTransaction
+  payment: ReportedPayment
+  secret: Hex
+  reportId: Hex
+  /** Names the payer's right to review this payment. Unlike the report ID, it stays the same if details are corrected. */
+  ticketId: Hex
+  /** The side that asked. */
+  role: ReportRole
 }
 
 /** Records payments on-chain for either side, encrypted so that only the two sides can read them. */
@@ -45,15 +59,16 @@ export class ReportService {
     this.#relay = relay
   }
 
-  /** Reports a payment for one of its sides. It succeeds without any effect if the other side already has. */
-  async report(input: unknown): Promise<{ reportId: Hex }> {
+  /** Finds a completed payment for one of its sides. */
+  async find(input: unknown): Promise<FoundPayment> {
     const body = requireObject(input)
     const transactionId = requireTransactionId(body.transactionId)
     const party = requireParty(body)
 
     const transaction = await this.#source.findTransaction(transactionId)
-    // Outsiders get the same answer as for an unknown ID, so this endpoint does not show who took part in a payment.
-    if (!transaction || !tookPart(transaction, party)) throw transactionNotFound()
+    const role = transaction && roleOf(transaction, party)
+    // Outsiders get the same answer as for an unknown ID, so this service does not show who took part in a payment.
+    if (!transaction || !role) throw transactionNotFound()
     requireSettled(transaction)
 
     const payment: ReportedPayment = {
@@ -62,11 +77,26 @@ export class ReportService {
       payeeId: payeeIdOf(this.#source, transaction, this.#emailId),
     }
     if (payment.payerId === payment.payeeId) {
-      throw new AttestorError('SELF_PAYMENT', 'A payment to yourself cannot be reported')
+      throw new AttestorError('SELF_PAYMENT', 'A payment to yourself cannot be reported or reviewed')
     }
+    const plain = encodeReportedPayment(payment)
+    const secret = this.#mac(hexToBytes(plain))
+    const ticketId = this.#mac(`opidex:ticket:payer:${payment.paymentKey}`)
+    return { transaction, payment, secret, reportId: reportIdFor(plain, secret), ticketId, role }
+  }
+
+  /** Says which report describes a payment as it is now, whether or not it is on-chain. Needed after a correction. */
+  async currentReport(input: unknown): Promise<{ reportId: Hex }> {
+    const { reportId } = await this.find(input)
+    return { reportId }
+  }
+
+  /** Reports a payment for one of its sides. It succeeds without any effect if the other side already has. */
+  async report(input: unknown): Promise<{ reportId: Hex }> {
+    const { transaction, payment, secret } = await this.find(input)
     const payee: ReportParty =
       transaction.payeeEmail === undefined ? { merchantId: transaction.merchantId } : { email: transaction.payeeEmail }
-    const report = await sealReport(payment, this.#secretFor(payment), transaction.id, {
+    const report = await sealReport(payment, secret, transaction.id, {
       payer: { email: transaction.payerEmail },
       payee,
     })
@@ -80,10 +110,9 @@ export class ReportService {
     return { reportId: report.reportId }
   }
 
-  /** Depends on every detail, so a corrected payment never reuses an encryption key. */
-  #secretFor(payment: ReportedPayment): Hex {
-    const details = hexToBytes(encodeReportedPayment(payment))
-    return `0x${createHmac('sha256', this.#reportKey).update(details).digest('hex')}`
+  /** A report's secret covers every detail, so a corrected payment never reuses an encryption key. */
+  #mac(data: Uint8Array | string): Hex {
+    return `0x${createHmac('sha256', this.#reportKey).update(data).digest('hex')}`
   }
 }
 
@@ -96,7 +125,8 @@ function requireParty({ email, merchantId }: Record<string, unknown>): ReportPar
   return { merchantId }
 }
 
-function tookPart({ payerEmail, payeeEmail, merchantId }: SourceTransaction, party: ReportParty): boolean {
-  if (party.email === undefined) return party.merchantId === merchantId
-  return [payerEmail, payeeEmail].some((email) => email !== undefined && normalizeEmail(email) === party.email)
+function roleOf({ payerEmail, payeeEmail, merchantId }: SourceTransaction, party: ReportParty): ReportRole | null {
+  if (party.email === undefined) return party.merchantId === merchantId ? 'payee' : null
+  if (normalizeEmail(payerEmail) === party.email) return 'payer'
+  return payeeEmail !== undefined && normalizeEmail(payeeEmail) === party.email ? 'payee' : null
 }

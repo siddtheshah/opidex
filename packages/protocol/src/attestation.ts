@@ -3,27 +3,30 @@ import { encodeAbiParameters, hexToString, keccak256, stringToHex, type Address,
 export const ProofType = { MockTransaction: 1, StripeReceipt: 2, OnChainPayment: 3 } as const
 export type ProofType = (typeof ProofType)[keyof typeof ProofType]
 
-/** The record every payment source produces. Amounts are in the currency's minor units. */
-export interface Payment {
-  paymentKey: Hex
-  entityId: Hex
-  reviewer: Address
+/**
+ * The right of whoever paid to review the payee once. It is public once used, so it holds no exact amount or date and no
+ * payment ID.
+ */
+export interface ReviewTicket {
+  /** The same for every report of one payment. Only the attestor can work it out. */
+  id: Hex
+  reportId: Hex
+  /** The email that paid. Only a profile that holds it can use the ticket. */
+  payerId: Hex
+  payeeId: Hex
+  /** Minor units, rounded with `roundAmount`. */
   amount: bigint
   currency: Hex
-  paidAt: bigint
   proofType: ProofType
-  expiresAt: bigint
 }
 
-/** JSON form of a payment, with integers as decimal strings. */
-export interface PaymentJson extends Omit<Payment, 'amount' | 'paidAt' | 'expiresAt'> {
+/** JSON form of a ticket, with the amount as a decimal string. */
+export interface ReviewTicketJson extends Omit<ReviewTicket, 'amount'> {
   amount: string
-  paidAt: string
-  expiresAt: string
 }
 
-export interface AttestedPayment {
-  payment: PaymentJson
+export interface SignedTicket {
+  ticket: ReviewTicketJson
   signature: Hex
 }
 
@@ -34,16 +37,6 @@ export interface AttestedEntity {
 }
 
 export const attestationTypes = {
-  Payment: [
-    { name: 'paymentKey', type: 'bytes32' },
-    { name: 'entityId', type: 'bytes32' },
-    { name: 'reviewer', type: 'address' },
-    { name: 'amount', type: 'uint128' },
-    { name: 'currency', type: 'bytes3' },
-    { name: 'paidAt', type: 'uint64' },
-    { name: 'proofType', type: 'uint8' },
-    { name: 'expiresAt', type: 'uint64' },
-  ],
   EntityProfile: [
     { name: 'entityId', type: 'bytes32' },
     { name: 'name', type: 'string' },
@@ -52,6 +45,19 @@ export const attestationTypes = {
   EmailBinding: [
     { name: 'emailId', type: 'bytes32' },
     { name: 'blindedEmail', type: 'bytes32' },
+  ],
+} as const
+
+/** Signed for `recordDomain`, so a ticket is valid on every chain of its environment. */
+export const ticketTypes = {
+  ReviewTicket: [
+    { name: 'id', type: 'bytes32' },
+    { name: 'reportId', type: 'bytes32' },
+    { name: 'payerId', type: 'bytes32' },
+    { name: 'payeeId', type: 'bytes32' },
+    { name: 'amount', type: 'uint128' },
+    { name: 'currency', type: 'bytes3' },
+    { name: 'proofType', type: 'uint8' },
   ],
 } as const
 
@@ -79,15 +85,12 @@ export function encodeCurrency(code: string): Hex {
 
 export const decodeCurrency = (currency: Hex) => hexToString(currency)
 
-export function paymentToJson(payment: Payment): PaymentJson {
-  return {
-    ...payment,
-    amount: payment.amount.toString(),
-    paidAt: payment.paidAt.toString(),
-    expiresAt: payment.expiresAt.toString(),
-  }
+/** Rounds to one significant digit, so a review does not show what was paid exactly. The contract accepts nothing finer. */
+export function roundAmount(amount: bigint): bigint {
+  const unit = 10n ** BigInt(amount.toString().length - 1)
+  return ((amount + unit / 2n) / unit) * unit
 }
 
-export function paymentFromJson(json: PaymentJson): Payment {
-  return { ...json, amount: BigInt(json.amount), paidAt: BigInt(json.paidAt), expiresAt: BigInt(json.expiresAt) }
-}
+export const ticketToJson = (ticket: ReviewTicket): ReviewTicketJson => ({ ...ticket, amount: ticket.amount.toString() })
+
+export const ticketFromJson = (json: ReviewTicketJson): ReviewTicket => ({ ...json, amount: BigInt(json.amount) })

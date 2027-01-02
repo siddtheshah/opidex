@@ -14,6 +14,7 @@ import { EmailProver } from '@opidex/email-proof'
 import { loadProvingPoints } from '@opidex/email-proof/points'
 import { opidexAbi, type EmailClaimDraft } from '@opidex/protocol'
 import { BaseError, ContractFunctionRevertedError, createPublicClient, createTestClient, decodeFunctionData, http, publicActions, type Address, type Hex } from 'viem'
+import { claimLocally, sendClaim } from './claim.ts'
 import { freePort, startLocalnet, type Localnet } from './stack.ts'
 
 let localnet: Localnet
@@ -42,16 +43,9 @@ after(async () => {
 
 const prove = (message: string, draft: EmailClaimDraft) => prover.prove(message, draft)
 
-/** Sends the message for a claim from its mailbox. */
-async function sendFrom(email: string, { subject }: EmailClaimDraft): Promise<string> {
-  const { password } = localnet.mailboxes.find((mailbox) => mailbox.email === email)!
-  return (await localnet.mail.send({ from: email, password, subject }))!
-}
+const sendFrom = (email: string, draft: EmailClaimDraft) => sendClaim(localnet, { ...draft, email })
 
-async function claimEmail(address: Address, email: string): Promise<void> {
-  const draft = await localnet.client.prepareEmailClaim(address, email)
-  await localnet.client.claimEmail(address, draft, await sendFrom(email, draft), prove)
-}
+const claimEmail = (address: Address, email: string) => claimLocally(localnet, address, email, prove)
 
 const emailIdOf = async (email: string) => (await localnet.client.lookUpEmail(email)).emailId
 
@@ -104,6 +98,13 @@ test('one profile holds several emails, and any of them leads to it', async () =
   for (const id of ids) assert.equal((await client.getEmailProfile(id))?.claim?.owner.address, casey)
   assert.deepEqual(await heldBy(jordan), [])
   assert.equal(await client.getClaimedProfile((await client.localAddresses())[8]!), null)
+})
+
+test('a profile cannot review a payment between two of its own emails', async () => {
+  const { client } = localnet
+  const own = { address: casey, email: 'alex@work.example', transactionId: 'pi_mock_alex_self', payerEmail: 'alex@example.com', ...complaint }
+  await assert.rejects(client.submitEmailReview(own), { message: 'You cannot review a payment between two emails of your own profile' })
+  assert.deepEqual(await client.listReports(), [])
 })
 
 test('the mailbox decides: a new proof moves an email account to another profile', async () => {
@@ -203,7 +204,8 @@ test('a lost answer from the node is not a failure, and a real fault keeps the c
 test('a one-sided review creates an unclaimed profile, and claiming the profile keeps its reviews', async () => {
   const { client, deployment } = localnet
   const sam = 'sam@example.com'
-  const review = { address: casey, email: sam, ...complaint }
+  await claimEmail(casey, 'alex@example.com')
+  const review = { address: casey, email: sam, payerEmail: 'alex@example.com', ...complaint }
   await assert.rejects(client.submitEmailReview({ ...review, transactionId: 'pi_mock_northwind_001' }), {
     code: 'ENTITY_MISMATCH',
   })
@@ -211,6 +213,7 @@ test('a one-sided review creates an unclaimed profile, and claiming the profile 
     message: 'Review title is required',
   })
   assert.equal((await client.lookUpEmail(sam)).profile, null, 'a refused review must not create a profile')
+  assert.deepEqual(await client.listReports(), [], 'a refused review must not report the payment')
 
   const { arweaveTxId } = await client.submitEmailReview({ ...review, transactionId: 'pi_mock_sam_001' })
   const { emailId, profile } = await client.lookUpEmail(sam)
@@ -228,7 +231,8 @@ test('a one-sided review creates an unclaimed profile, and claiming the profile 
   }
   assert.deepEqual(await profileOf(jordan), { reviewCount: 1, emails: held })
   // The payment names a tagged spelling of the same email. The review lands on the same profile.
-  await client.submitEmailReview({ ...review, address: taylor, transactionId: 'pi_mock_sam_002' })
+  await claimEmail(taylor, 'hello@northwind.example')
+  await client.submitEmailReview({ ...review, address: taylor, payerEmail: 'hello@northwind.example', transactionId: 'pi_mock_sam_002' })
   const authors = async (address: Address) => (await client.listProfileReviews(address)).map(({ handle }) => handle)
   assert.deepEqual(await authors(jordan), ['casey', 'taylor'])
 

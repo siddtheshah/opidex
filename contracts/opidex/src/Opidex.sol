@@ -14,7 +14,7 @@ interface IEmailVerifier {
 /// @notice Records negative reviews backed by an attested payment. One payment allows one review.
 /// @dev There is no owner, pause, upgrade, edit or delete path. The attestor is fixed at deployment.
 ///      The attestor vouches for payments and merchant names, and says which blinded email belongs to which email
-///      profile. It also signs reports of payments. It cannot write or remove reviews. The email verifier and its
+///      profile. It also signs reports of payments and the tickets to review them. It cannot write or remove reviews. The email verifier and its
 ///      signing keys are fixed at deployment too.
 contract Opidex is EIP712 {
     enum ProofType {
@@ -24,16 +24,17 @@ contract Opidex is EIP712 {
         OnChainPayment
     }
 
-    /// @notice The normalized record that every payment source produces.
-    struct Payment {
-        bytes32 paymentKey;
-        bytes32 entityId;
-        address reviewer;
+    /// @notice The right of whoever paid to review the payee once, as the attestor signs it.
+    /// @dev `id` is the same for every report of one payment, and says nothing to outsiders. `amount` is rounded to one
+    ///      significant digit. Only a profile that holds the email `payerId` can use the ticket, so it needs no expiry.
+    struct ReviewTicket {
+        bytes32 id;
+        bytes32 reportId;
+        bytes32 payerId;
+        bytes32 payeeId;
         uint128 amount;
         bytes3 currency;
-        uint64 paidAt;
         ProofType proofType;
-        uint64 expiresAt;
     }
 
     struct Profile {
@@ -49,13 +50,14 @@ contract Opidex is EIP712 {
         uint64 reviewCount;
     }
 
+    /// @dev `amount` is rounded. The payment was made in the week that ended 60 days before `deadlineWeek * 7 days`.
     struct Review {
-        bytes32 paymentKey;
+        bytes32 ticketId;
         address reviewer;
-        uint64 paidAt;
-        uint128 amount;
+        uint32 deadlineWeek;
         bytes3 currency;
         ProofType proofType;
+        uint128 amount;
         uint64 submittedAt;
         bytes32 arweaveTxId;
         bytes32 contentHash;
@@ -102,8 +104,8 @@ contract Opidex is EIP712 {
         uint64 reviewsWhenLeft;
     }
 
-    bytes32 private constant PAYMENT_TYPEHASH = keccak256(
-        "Payment(bytes32 paymentKey,bytes32 entityId,address reviewer,uint128 amount,bytes3 currency,uint64 paidAt,uint8 proofType,uint64 expiresAt)"
+    bytes32 private constant TICKET_TYPEHASH = keccak256(
+        "ReviewTicket(bytes32 id,bytes32 reportId,bytes32 payerId,bytes32 payeeId,uint128 amount,bytes3 currency,uint8 proofType)"
     );
     bytes32 private constant ENTITY_TYPEHASH = keccak256("EntityProfile(bytes32 entityId,string name)");
     bytes32 private constant EMAIL_PROFILE_TYPEHASH = keccak256("EmailProfile(bytes32 emailId)");
@@ -126,8 +128,8 @@ contract Opidex is EIP712 {
 
     mapping(address owner => string handle) public handleOf;
     mapping(bytes32 handleHash => address owner) private _ownerByHandle;
-    mapping(bytes32 paymentKey => bool used) public paymentUsed;
-    /// @notice Reviewed volume in minor units. Currencies are never added together.
+    mapping(bytes32 ticketId => bool used) public ticketUsed;
+    /// @notice Sum of the rounded amounts of all reviews, in minor units. Currencies are never added together.
     mapping(bytes32 entityId => mapping(bytes3 currency => uint256 amount)) public reviewedVolume;
 
     /// @notice When reviews of a reported payment close: at `week * 7 days` after 1970. Zero if not reported.
@@ -147,7 +149,8 @@ contract Opidex is EIP712 {
     event ReviewSubmitted(
         bytes32 indexed entityId,
         address indexed reviewer,
-        bytes32 indexed paymentKey,
+        bytes32 indexed ticketId,
+        bytes32 reportId,
         bytes32 arweaveTxId,
         bytes32 contentHash
     );
@@ -168,10 +171,12 @@ contract Opidex is EIP712 {
     error InvalidEntity();
     error EntityExists();
     error UnknownEntity();
-    error InvalidPayment();
+    error InvalidTicket();
     error InvalidContent();
-    error WrongReviewer();
-    error AttestationExpired();
+    error NotReported();
+    error ReviewsClosed();
+    error PayerEmailNotHeld();
+    error SelfReview();
     error InvalidAttestation();
     error PaymentAlreadyReviewed();
     error InvalidEmailProfile();
@@ -234,46 +239,51 @@ contract Opidex is EIP712 {
         emit EntityOpened(entityId, name);
     }
 
-    /// @notice Spends an attested payment on one permanent review whose text is stored on Arweave.
+    /// @notice Spends the ticket of a reported payment on one permanent review whose text is stored on Arweave.
+    /// @dev The caller's profile has to hold the email that paid, which takes a proof of control, and must not hold the
+    ///      email that was paid.
     /// @param contentHash SHA-256 of the exact bytes stored at `arweaveTxId`.
     function submitReview(
-        Payment calldata payment,
+        ReviewTicket calldata ticket,
         bytes calldata signature,
         bytes32 arweaveTxId,
         bytes32 contentHash
     ) external {
-        if (bytes(handleOf[msg.sender]).length == 0) revert NotRegistered();
-        if (payment.reviewer != msg.sender) revert WrongReviewer();
-        if (block.timestamp > payment.expiresAt) revert AttestationExpired();
-        if (payment.paymentKey == bytes32(0) || payment.amount == 0 || payment.proofType == ProofType.None) {
-            revert InvalidPayment();
+        if (ticket.id == bytes32(0) || !_isRounded(ticket.amount) || ticket.proofType == ProofType.None) {
+            revert InvalidTicket();
         }
         if (arweaveTxId == bytes32(0) || contentHash == bytes32(0)) revert InvalidContent();
-        if (paymentUsed[payment.paymentKey]) revert PaymentAlreadyReviewed();
-        if (_profiles[payment.entityId].openedAt == 0) revert UnknownEntity();
         // Every field is a static type, so encoding the struct matches the EIP-712 field encoding.
-        _requireAttested(keccak256(abi.encode(PAYMENT_TYPEHASH, payment)), signature);
+        _requireSignedByAttestor(_hashRecord(keccak256(abi.encode(TICKET_TYPEHASH, ticket))), signature);
+
+        uint32 deadlineWeek = reportDeadlineWeek[ticket.reportId];
+        if (deadlineWeek == 0) revert NotReported();
+        if (block.timestamp >= uint256(deadlineWeek) * 7 days) revert ReviewsClosed();
+        if (ticketUsed[ticket.id]) revert PaymentAlreadyReviewed();
+        if (!_holds(msg.sender, ticket.payerId)) revert PayerEmailNotHeld();
+        if (_holds(msg.sender, ticket.payeeId)) revert SelfReview();
+        if (_profiles[ticket.payeeId].openedAt == 0) revert UnknownEntity();
 
         // Reviews that arrive after a link has expired do not count for its last owner.
-        EmailLink storage link = _emailLinks[payment.entityId];
-        if (link.owner != address(0) && !_isActive(link)) _endLink(payment.entityId);
+        EmailLink storage link = _emailLinks[ticket.payeeId];
+        if (link.owner != address(0) && !_isActive(link)) _endLink(ticket.payeeId);
 
-        paymentUsed[payment.paymentKey] = true;
-        reviewedVolume[payment.entityId][payment.currency] += payment.amount;
-        _reviews[payment.entityId].push(
+        ticketUsed[ticket.id] = true;
+        reviewedVolume[ticket.payeeId][ticket.currency] += ticket.amount;
+        _reviews[ticket.payeeId].push(
             Review({
-                paymentKey: payment.paymentKey,
+                ticketId: ticket.id,
                 reviewer: msg.sender,
-                paidAt: payment.paidAt,
-                amount: payment.amount,
-                currency: payment.currency,
-                proofType: payment.proofType,
+                deadlineWeek: deadlineWeek,
+                currency: ticket.currency,
+                proofType: ticket.proofType,
+                amount: ticket.amount,
                 submittedAt: uint64(block.timestamp),
                 arweaveTxId: arweaveTxId,
                 contentHash: contentHash
             })
         );
-        emit ReviewSubmitted(payment.entityId, msg.sender, payment.paymentKey, arweaveTxId, contentHash);
+        emit ReviewSubmitted(ticket.payeeId, msg.sender, ticket.id, ticket.reportId, arweaveTxId, contentHash);
     }
 
     /// @notice Records that a payment happened, without showing who took part or how much was paid.
@@ -295,7 +305,7 @@ contract Opidex is EIP712 {
         if (reportDeadlineWeek[reportId] != 0) revert AlreadyReported();
         bytes32 structHash =
             keccak256(abi.encode(REPORT_TYPEHASH, reportId, deadlineWeek, mocked, keccak256(sealedReport)));
-        _requireSignedByAttestor(MessageHashUtils.toTypedDataHash(_recordDomainSeparator, structHash), signature);
+        _requireSignedByAttestor(_hashRecord(structHash), signature);
 
         reportDeadlineWeek[reportId] = deadlineWeek;
         emit TransactionReported(reportId, deadlineWeek, mocked, sealedReport, signature);
@@ -456,6 +466,17 @@ contract Opidex is EIP712 {
         link.expiresAt = 0;
     }
 
+    function _holds(address owner, bytes32 emailId) private view returns (bool) {
+        EmailLink storage link = _emailLinks[emailId];
+        return link.owner == owner && _isActive(link);
+    }
+
+    /// @dev Whether only the first digit is not zero. Keeps an exact amount from being published by mistake.
+    function _isRounded(uint128 amount) private pure returns (bool) {
+        while (amount != 0 && amount % 10 == 0) amount /= 10;
+        return amount != 0 && amount < 10;
+    }
+
     function _isActive(EmailLink storage link) private view returns (bool) {
         return link.owner != address(0) && block.timestamp < link.expiresAt;
     }
@@ -468,6 +489,11 @@ contract Opidex is EIP712 {
 
     function _requireAttested(bytes32 structHash, bytes calldata signature) private view {
         _requireSignedByAttestor(_hashTypedDataV4(structHash), signature);
+    }
+
+    /// @dev For records that are valid on every chain of this environment.
+    function _hashRecord(bytes32 structHash) private view returns (bytes32) {
+        return MessageHashUtils.toTypedDataHash(_recordDomainSeparator, structHash);
     }
 
     function _requireSignedByAttestor(bytes32 digest, bytes calldata signature) private view {

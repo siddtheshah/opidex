@@ -17,9 +17,11 @@ import {
   OpidexClient,
   openReport,
   parseReviewDocument,
+  paidWeekOf,
   paymentKeyFor,
   ProofType,
   REVIEW_LIMITS,
+  roundAmount,
   SEALED_REPORT_BYTES,
   sealReport,
   type ReportedPayment,
@@ -27,9 +29,9 @@ import {
 } from '../src/index.ts'
 
 const document: ReviewDocument = {
-  schema: 'opidex-review/1',
+  schema: 'opidex-review/2',
   entityId: entityIdFor('mock', 'acct_1'),
-  paymentKey: paymentKeyFor('mock', 'pi_1'),
+  ticketId: paymentKeyFor('mock', 'pi_1'),
   title: 'Never arrived',
   body: 'The movers did not show up.',
 }
@@ -57,7 +59,7 @@ test('review documents reject missing, blank and oversized text', () => {
   assert.throws(() => parseReviewDocument({ ...document, body: 'x'.repeat(REVIEW_LIMITS.body + 1) }), {
     message: /longer than 5000/,
   })
-  assert.throws(() => parseReviewDocument({ ...document, schema: 'opidex-review/2' }), { message: /Unsupported/ })
+  assert.throws(() => parseReviewDocument({ ...document, schema: 'opidex-review/1' }), { message: /Unsupported/ })
 })
 
 test('Arweave IDs survive the trip through bytes32', () => {
@@ -71,6 +73,11 @@ test('Arweave IDs survive the trip through bytes32', () => {
 test('currency codes are three uppercase letters', () => {
   assert.equal(decodeCurrency(encodeCurrency('USD')), 'USD')
   assert.throws(() => encodeCurrency('usd'), { message: /Invalid currency code/ })
+})
+
+test('amounts are rounded to one significant digit', () => {
+  const rounded = [[1n, 1n], [9n, 9n], [14n, 10n], [15n, 20n], [95n, 100n], [8950n, 9000n], [64500n, 60000n], [128000n, 100000n]] as const
+  for (const [exact, expected] of rounded) assert.equal(roundAmount(exact), expected)
 })
 
 test('a stopped attestor behind a proxy gives a clear error', async (t) => {
@@ -141,5 +148,8 @@ test('reviews close 60 days after the payment, at the end of that week', () => {
     const end = deadlineOf(deadlineWeekFor(BigInt(paidAt)))
     assert.equal(end % (7 * day), 0)
     assert.ok(end >= paidAt + 60 * day && end < paidAt + 67 * day)
+    const week = paidWeekOf(deadlineWeekFor(BigInt(paidAt)))
+    assert.ok(week < paidAt && paidAt <= week + 7 * day)
+    assert.equal(new Date(week * 1000).getUTCDay(), 0)
   }
 })

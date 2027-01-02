@@ -23,7 +23,7 @@ Contract, localnet and browser tests start their own chains on free or separate 
 
 - Use `node:test` and `node:assert/strict`. Node runs the TypeScript directly, so avoid enums and constructor parameter properties.
 - Test refusals by name. Contract tests assert the custom error, and attestor tests assert the `code`. A bare "it throws" can pass for the wrong reason.
-- When adding a field to `Payment`, update `Opidex.sol`, its type hash, `attestationTypes` and the altered-field list in `opidex.test.ts` together.
+- When adding a field to `ReviewTicket`, update `Opidex.sol`, its type hash, `ticketTypes` and the altered-field list in `opidex.test.ts` together.
 - `packages/protocol/src/generated/abi.ts` is generated. A contract test fails if it is out of date.
 - `npm run test:receipt-proof --workspace=@opidex/email-proof` makes complete receipt proofs. It takes about five minutes and 3 GB of memory, so `npm test` and CI leave it out. Run it when the receipt circuits or their prover change.
 - `packages/email-proof/src/generated` and `contracts/opidex/src/generated` come from the circuit. Commit both together, because the verifier accepts proofs from its own circuit only.

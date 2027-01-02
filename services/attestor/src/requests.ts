@@ -1,8 +1,6 @@
 import { AttestorError, isBytes32, normalizeEmail } from '@opidex/protocol'
 import type { Hex } from 'viem'
 
-export const ATTESTATION_LIFETIME_SECONDS = 15 * 60
-
 export function requireObject(input: unknown): Record<string, unknown> {
   if (typeof input !== 'object' || input === null) throw new AttestorError('INVALID_REQUEST', 'Expected a JSON object')
   return input as Record<string, unknown>
