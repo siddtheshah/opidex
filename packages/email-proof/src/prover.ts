@@ -61,7 +61,7 @@ export async function keyRegistryRoot(keys: readonly SigningKey[]): Promise<Hex>
 const startBarretenberg = (threads?: number) =>
   Barretenberg.new({ backend: BackendType.WasmWorker, threads, skipSrsInit: true })
 
-const poseidon =
+export const poseidon =
   (api: Barretenberg): FieldHash =>
   async (fields) => {
     const { hash } = await api.poseidon2Hash({ inputs: fields.map((field) => numberToBytes(field, { size: 32 })) })

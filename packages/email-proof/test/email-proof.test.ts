@@ -109,10 +109,10 @@ test('the circuit itself refuses every altered input', async () => {
     `Mallory <mallory@example.com>, Alex <${EMAIL}>`, `mallory@example.com, <${EMAIL}>`, `Team: Alex <${EMAIL}>`,
     `(Alex <${EMAIL}>`, `"Alex <${EMAIL}>`, `"a\\" , Alex <${EMAIL}>`, `<<${EMAIL}>`,
   ]) {
-    await assert.rejects(noir.execute(handmade(from)), /Expected one sender|open quote/, from)
+    await assert.rejects(noir.execute(handmade(from)), /Expected one email|open quote/, from)
   }
   for (const extra of [`from:mallory@example.com\r\n`, `to:x\r\nfrom:mallory@example.com\r\n`]) {
-    await assert.rejects(noir.execute(handmade(EMAIL, extra)), /Expected one sender field/)
+    await assert.rejects(noir.execute(handmade(EMAIL, extra)), /Expected one field with this name/)
   }
   for (const from of [EMAIL, `<${EMAIL}>`, `Alex <${EMAIL}>`, `"R, \\"Al\\" <x@y.z>" <${EMAIL}>`]) await noir.execute(handmade(from))
 
@@ -124,7 +124,7 @@ test('the circuit itself refuses every altered input', async () => {
   const spoofed = await valid('mallory@example.com', { subject, name: EMAIL })
   const header = String.fromCharCode(...spoofed.header.storage)
   const victim = { email_index: header.indexOf(EMAIL), email_length: EMAIL.length, at_index: 4, blinded_email: statement().blindedEmail }
-  await refuses(victim, 'The email does not end the sender field', spoofed)
+  await refuses(victim, 'The email does not end its field', spoofed)
   // Neither is one in the recipient field.
   await refuses({ from_index: header.indexOf('to:') }, 'Wrong header field', spoofed)
   // Part of an email is a different email.

@@ -9,7 +9,7 @@ import { BackendType, Barretenberg, UltraHonkBackend } from '@aztec/bb.js'
 import { compile, createFileManager } from '@noir-lang/noir_wasm'
 import { loadProvingPoints } from '../src/points.ts'
 
-const CIRCUIT = new URL('../circuit/', import.meta.url)
+const PACKAGE = new URL('../', import.meta.url)
 const ARTIFACT = new URL('../src/generated/circuit.json', import.meta.url)
 const VERIFIER = new URL('../../../contracts/opidex/src/generated/EmailClaimVerifier.sol', import.meta.url)
 
@@ -17,17 +17,30 @@ const VERIFIER = new URL('../../../contracts/opidex/src/generated/EmailClaimVeri
 const BIGNUM = 'https://codeload.github.com/noir-lang/noir-bignum/tar.gz/6e24b919bd3069694243dec7424bf3663bd7c2aa'
 const BIGNUM_FIX = { file: 'src/fns/unconstrained_ops.nr', from: '&[]', to: '@[]' }
 
+/** The shared library and this file go into every circuit. */
+const SHARED = ['circuits/shared/Nargo.toml', 'circuits/shared/src/lib.nr', 'scripts/build-circuit.ts', 'package.json']
+const CLAIM = ['circuit/Nargo.toml', 'circuit/src/main.nr']
+
 /** Identifies the source that an artifact was built from, so a test can tell when it is out of date. */
-export async function circuitSourceHash(): Promise<string> {
+export async function circuitSourceHash(files: readonly string[] = CLAIM): Promise<string> {
   const hash = createHash('sha256')
-  for (const file of ['circuit/Nargo.toml', 'circuit/src/main.nr', 'scripts/build-circuit.ts', 'package.json']) {
-    hash.update(await readFile(new URL(`../${file}`, import.meta.url)))
-  }
+  for (const file of [...files, ...SHARED]) hash.update(await readFile(new URL(file, PACKAGE)))
   return hash.digest('hex')
 }
 
-/** Compiles the circuit, and writes the prover's program and the matching Solidity verifier. */
-async function build(): Promise<void> {
+export interface Program {
+  noir_version: string
+  abi: object
+  bytecode: string
+}
+
+/**
+ * Gives `use` a function that compiles the circuit in a folder of this package. `keys` are constants that the circuit
+ * imports from `keys.nr`.
+ */
+export async function withCompiler(
+  use: (compile: (folder: string, keys?: Readonly<Record<string, string>>) => Promise<Program>) => Promise<void>,
+): Promise<void> {
   const directory = await mkdtemp(join(tmpdir(), 'opidex-circuit-'))
   try {
     const bignum = join(directory, 'bignum')
@@ -38,21 +51,33 @@ async function build(): Promise<void> {
     await promisify(execFile)('tar', ['-xzf', `${bignum}.tar.gz`, '-C', bignum, '--strip-components=1'])
     await replaceOnce(join(bignum, BIGNUM_FIX.file), BIGNUM_FIX.from, BIGNUM_FIX.to)
 
-    const circuit = join(directory, 'circuit')
-    await cp(CIRCUIT, circuit, { recursive: true })
-    await replaceOnce(join(circuit, 'Nargo.toml'), /^bignum = .*$/gm, 'bignum = { path = "../bignum" }')
+    for (const folder of ['circuit', 'circuits']) {
+      await cp(new URL(folder, PACKAGE), join(directory, folder), { recursive: true })
+    }
+    await replaceOnce(join(directory, 'circuits/shared/Nargo.toml'), /^bignum = .*$/gm, 'bignum = { path = "../../bignum" }')
 
-    const { program } = await compile(createFileManager(circuit))
-    const { noir_version, abi, bytecode } = program
-    // Debug information is left out. It is as large as the program.
-    const artifact = { sourceHash: await circuitSourceHash(), noir_version, abi, bytecode }
-    await mkdir(new URL('.', ARTIFACT), { recursive: true })
-    await writeFile(ARTIFACT, `${JSON.stringify(artifact)}\n`)
-    await writeVerifier(bytecode)
+    await use(async (folder, keys) => {
+      if (keys) {
+        const constants = Object.entries(keys).map(([name, value]) => `pub global ${name}: Field = ${value};\n`)
+        await writeFile(join(directory, folder, 'src/keys.nr'), constants.join(''))
+      }
+      // Debug information is left out. It is as large as the program.
+      const { noir_version, abi, bytecode } = (await compile(createFileManager(join(directory, folder)))).program
+      return { noir_version, abi, bytecode }
+    })
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
 }
+
+/** Writes the prover's program and the matching Solidity verifier for email claims. */
+const build = () =>
+  withCompiler(async (compile) => {
+    const artifact = { sourceHash: await circuitSourceHash(), ...(await compile('circuit')) }
+    await mkdir(new URL('.', ARTIFACT), { recursive: true })
+    await writeFile(ARTIFACT, `${JSON.stringify(artifact)}\n`)
+    await writeVerifier(artifact.bytecode)
+  })
 
 async function writeVerifier(bytecode: string): Promise<void> {
   const { g1, g2 } = await loadProvingPoints()
