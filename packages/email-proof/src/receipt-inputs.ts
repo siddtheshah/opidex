@@ -47,6 +47,7 @@ export async function receiptInputs(receipt: SignedReceipt, statement: ReceiptSt
     to_length: receipt.toField.length,
     email_index: receipt.emailIndex,
     email_length: receipt.email.length,
+    subject_index: receipt.subjectIndex,
     signature_index: receipt.signatureIndex,
     body_hash_index: receipt.bodyHashIndex,
     head: [...toBytes(receipt.body.slice(0, HEAD))],
@@ -65,7 +66,6 @@ export function bodyParts(body: string): { blocks: number[][]; count: number }[]
   padded[body.length] = 0x80
   const view = new DataView(padded.buffer)
   view.setBigUint64(padded.length - 8, BigInt(body.length) * 8n)
-  if (body.length < HEAD) throw new Error('This receipt is too short')
 
   const parts = []
   for (let start = HEAD; start < padded.length; start += PART_BLOCKS * 64) {

@@ -3,6 +3,7 @@ import { Noir, type CompiledCircuit } from '@noir-lang/noir_js'
 import type { SigningKey } from '@opidex/protocol'
 import { bytesToBigInt, bytesToHex, numberToBytes, type Hex } from 'viem'
 import circuit from './generated/circuit.json' with { type: 'json' }
+import { startEngine } from './circuit.ts'
 import { circuitInputs, type EmailStatement } from './inputs.ts'
 import { parseSignedMessage } from './message.ts'
 import { KeyRegistry, type FieldHash } from './registry.ts'
@@ -24,9 +25,8 @@ export class EmailProver {
   }
 
   static async start(keys: readonly SigningKey[], points: ProvingPoints, threads?: number): Promise<EmailProver> {
-    const api = await startBarretenberg(threads)
+    const api = await startEngine(points, { threads })
     try {
-      await api.srsInitSrs({ pointsBuf: points.g1, numPoints: points.g1.length / 32, g2Point: points.g2 })
       return new EmailProver(api, await KeyRegistry.build(keys, poseidon(api)))
     } catch (error) {
       await api.destroy()
@@ -49,17 +49,14 @@ export class EmailProver {
 
 /** The value that the contract needs to know which signing keys are valid. */
 export async function keyRegistryRoot(keys: readonly SigningKey[]): Promise<Hex> {
-  const api = await startBarretenberg(1)
+  // Hashing needs no points.
+  const api = await Barretenberg.new({ backend: BackendType.WasmWorker, threads: 1, skipSrsInit: true })
   try {
     return (await KeyRegistry.build(keys, poseidon(api))).rootHex
   } finally {
     await api.destroy()
   }
 }
-
-/** Without `skipSrsInit` the library would download its points from another server. */
-const startBarretenberg = (threads?: number) =>
-  Barretenberg.new({ backend: BackendType.WasmWorker, threads, skipSrsInit: true })
 
 export const poseidon =
   (api: Barretenberg): FieldHash =>

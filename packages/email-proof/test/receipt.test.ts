@@ -46,7 +46,7 @@ test('a receipt leads to the payment that it states, in the parser and the circu
     [{ amount: '$0.50', date: 'May 9, 2026', to: `"Alex, A" <${EMAIL}>` }, { amount: 50n, date: 20260509 }],
     [{ amount: '$999.00', number: '0000-0001', seller: '1' }, { amount: 99900n, receiptNumber: '0000-0001', sellerId: '1' }],
     // A name that encoding splits over two lines.
-    [{ name: 'Caf=C3=A9 '.repeat(15).trim() }, { sellerName: 'Caf=C3=A9 '.repeat(15).trim() }],
+    [{ name: 'Long name '.repeat(15).trim() }, { sellerName: 'Long name '.repeat(15).trim() }],
     [{ name: 'n'.repeat(186) }, { sellerName: 'n'.repeat(186) }],
   ]
   for (const [options, expected] of cases) {
@@ -68,7 +68,9 @@ test('problems with a receipt are named before proving', async () => {
   await fails(link.receipt({ amount: 'CA$12.34' }), /layout/)
   await fails(link.receipt({ amount: '$0.00' }), /Nothing was paid/)
   await fails(link.receipt({ name: 'n'.repeat(187) }), /layout/)
-  await fails(link.receipt().replace('Your Acme', 'Your Other'), /does not match/)
+  await fails(link.receipt({ name: 'Caf=C3=A9', subject: 'Your =?UTF-8?Q?Caf=C3=A9?= receipt' }), /outside ASCII/)
+  await fails(link.receipt({ edit: (body) => body.slice(0, 1500) }), /too short/)
+  await fails(link.receipt().replace('01:02:03', '01:02:04'), /does not match/)
 })
 
 test('the circuit refuses text that is not a receipt for a live payment', async () => {
@@ -90,26 +92,46 @@ test('the circuit refuses text that is not a receipt for a live payment', async 
   await refuses(withBody(receiptBody({ mode: 'test' })), /expected format/)
   for (const seller of ['', 'a'.repeat(32), 'abc-d']) await refuses(withBody(receiptBody({ seller })), /merchant ID|expected format/, seller)
   await refuses(withBody(receiptBody({ name: '' })), /no name/)
-  await refuses(withBody(receiptBody({ name: 'n'.repeat(187) })), /name is too long/)
+  await refuses(withBody(receiptBody({ name: 'Other' })), /subject has another name/)
+  await refuses(withBody(receiptBody({ name: 'Acme\rEvil' })), /expected format/)
+  for (const invoice of ['', 'A B', 'x'.repeat(41)]) {
+    await refuses(withBody(receiptBody({ invoice })), /invoice link/, invoice)
+  }
+  // Of two links, only the first can be used.
+  const twoLinks = receiptBody({ invoice: 'A (Download) (https://pay.stripe.com/invoice/acct_Victim/live_x' })
+  await refuses(withBody(twoLinks), /Wrong payment details/)
   for (const [from, to] of [
     ['text/plain', 'text/html'], ['quoted-printable', 'base64'], ['Payment method', 'Refund method'], ['You=E2=80=99ll see a charge', 'You=E2=80=99ll see a refund'],
-    ['Receipt number', 'Credit note number'], ['Date\r\n', 'Date\r\n\r\n'],
+    ['Receipt number', 'Credit note number'], ['Date\r\n', 'Date\r\n\r\n'], ['Receipt number\r\n', 'Receipt number\r\nvoid'],
   ] as const) await refuses(withBody(receiptBody({ edit: undefined }).replace(from, to)), /expected format/, to)
   await refuses(withBody('\0'.repeat(HEAD)), /.+/)
 })
 
 test('a seller cannot pass off its name or descriptor as another part of the receipt', async () => {
-  const fake = '$9,999.00 Receipt number 9999-9999 (Download) (https://pay.stripe.com/invoice/acct_Victim/live_x'
+  const fake = '$9,999.00 Receipt number 9999-9999 (https://pay.stripe.com/invoice/acct_Victim/live_x'
   for (const options of [{ name: fake }, { descriptor: fake }, { name: '$9,999.00' }]) {
     const message = link.receipt(options)
     const { payment } = parseReceipt(message)
     assert.deepEqual([payment.amount, payment.receiptNumber, payment.sellerId], [1234n, '1234-5678', '1AbCdEfGhIjKlMnO'])
     await circuit.execute(await inputsFor(message))
   }
+
+  // A name with line breaks that fills in a whole receipt of its own. Its subject shows what it is.
+  const victim = receiptBody({ seller: 'Victim', amount: '$9,999.00' })
+  const name = victim.slice(victim.indexOf('Acme'), victim.indexOf('Need support')).replaceAll('=\r\n', '')
+  const edit = () => receiptBody().replace('Acme\r\n', `${name}\r\n`)
+  await assert.rejects(inputsFor(link.receipt({ edit, subject: `Your ${name.replaceAll('\r\n', ' ').slice(0, 200)} receipt` })), /not the one in its subject/)
+  const inputs = await inputsFor(link.receipt({ subject: 'Your Acme receipt' }))
+  const spoofed = parseReceipt(link.receipt({ edit }))
+  const header = spoofed.header.replace('Your Acme receipt', 'Your Acme $9,999.00 receipt')
+  await refuses({
+    ...inputs, header: { storage: [...toBytes(header.padEnd(1024, '\0'))], len: header.length },
+    signature: toLimbs(BigInt(`0x${link.signHeader(header).toString('hex')}`)).map(String), head: [...toBytes(spoofed.body.slice(0, HEAD))],
+  }, /subject has another name/)
 })
 
 test('the circuit refuses altered headers, signers and positions', async () => {
-  const message = link.receipt({ subject: 'Your ; bh=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=; receipt' })
+  const message = link.receipt({ name: '; bh=3DAAAA'.replace('=3D', '=') })
   const inputs = await inputsFor(message)
   const { header } = parseReceipt(message)
   await circuit.execute(inputs)
@@ -127,11 +149,11 @@ test('the circuit refuses altered headers, signers and positions', async () => {
   await refuses({ ...inputs, body_hash_index: at('; h=') }, /Expected the body hash/)
 
   /** Signs headers that Link would not, to try the checks behind the signature. */
-  const signed = (text: string) => {
+  const signed = (text: string, base = inputs) => {
     const signature = BigInt(`0x${link.signHeader(text).toString('hex')}`)
     const signature_index = text.lastIndexOf('dkim-signature:')
     return {
-      ...inputs,
+      ...base,
       header: { storage: [...toBytes(text.padEnd(1024, '\0'))], len: text.length }, signature: toLimbs(signature).map(String),
       from_index: text.indexOf('from:'), to_index: text.indexOf('\r\nto:') + 2, email_index: text.lastIndexOf(EMAIL),
       signature_index, body_hash_index: text.indexOf('; bh=', signature_index),
@@ -143,9 +165,11 @@ test('the circuit refuses altered headers, signers and positions', async () => {
   await refuses(signed(header.replace('\r\nto:', '\r\nto:sam@example.com\r\nto:')), /one field with this name|does not end|Not the/)
   await refuses(signed(`${header}\r\nx:y`), /not the last one/)
   const plain = parseReceipt(link.receipt()).header
-  await refuses(signed(plain.replace(/; bh=./, '; bh=*')), /not base64/)
-  await refuses(signed(plain.replace(/(; bh=.{42})./, '$1B')), /not base64/)
-  await refuses(signed(plain.replace(/(; bh=.{10})./, '$1')), /wrong length/)
+  const plainInputs = await inputsFor(link.receipt())
+  const signedPlain = (from: RegExp, to: string) => signed(plain.replace(from, to), plainInputs)
+  await refuses(signedPlain(/; bh=./, '; bh=*'), /not base64/)
+  await refuses(signedPlain(/(; bh=.{42})./, '$1B'), /not base64/)
+  await refuses(signedPlain(/(; bh=.{10})./, '$1'), /wrong length/)
 })
 
 test('the body proofs continue from the receipt to the signed hash', async () => {

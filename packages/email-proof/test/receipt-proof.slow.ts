@@ -79,6 +79,8 @@ test('the merged proof fails unless both inner proofs are genuine and belong tog
   assert.equal(await passes({ rest_proof: otherRest.proof, body_hash: otherRest.publicInputs.slice(9, 17) }), false, 'another body')
   assert.equal(await passes({ rest_proof: otherRest.proof }), false, 'a proof about another body')
   assert.equal(await passes({ rest_verification_key: keyFields('join') }), false, "another circuit's key")
+  // Everything here is genuine except the name of the key, so only the link between a key and its hash can fail.
+  assert.equal(await passes({ rest_key: circuits.join.keyHash }), false, "a key under another key's hash")
   assert.equal(await passes({ rest_verification_key: keyFields('receipt'), rest_key: circuits.receipt.keyHash }), false, 'an unknown circuit')
   assert.equal(await passes({ receipt_verification_key: keyFields('body') }), false, 'a receipt key from another circuit')
 })

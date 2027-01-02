@@ -24,6 +24,7 @@ export interface SignedReceipt {
   emailIndex: number
   toField: { index: number; length: number }
   fromIndex: number
+  subjectIndex: number
   signatureIndex: number
   bodyHashIndex: number
   payment: ReceiptPayment
@@ -49,6 +50,11 @@ function readReceipt({ header, signature, signer, tags }: SignedHeader, body: st
   const to = findEmail(header, 'to:')
   if (!to) throw new Error('This receipt was not sent to exactly one email')
   if (to.email.includes('+')) throw new Error('This receipt was sent to a tagged email, which is not supported yet')
+  const payment = readPayment(body)
+  const subject = findField(header, 'subject:')
+  if (header.slice(subject.index + 8, subject.index + 8 + subject.length) !== `Your ${payment.sellerName} receipt`) {
+    throw new Error("The seller's name in this receipt is not the one in its subject. Names with letters outside ASCII are not supported yet")
+  }
   const signatureIndex = findField(header, 'dkim-signature:').index
   const bodyHashIndex = header.indexOf('; bh=', signatureIndex)
   if (bodyHashIndex < 0) throw new Error('The signature of this receipt does not cover its text')
@@ -61,15 +67,16 @@ function readReceipt({ header, signature, signer, tags }: SignedHeader, body: st
     emailIndex: to.emailIndex,
     toField: to.field,
     fromIndex: from.index,
+    subjectIndex: subject.index,
     signatureIndex,
     bodyHashIndex,
-    payment: readPayment(body),
+    payment,
   }
 }
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 
-/** The layout of the plain text part. The receipt circuit accepts the same one, line by line. */
+/** The layout of the plain text part. The receipt circuit checks the same lines. */
 const LAYOUT = new RegExp(
   [
     '[^\\r\\n]*', 'Content-Type: multipart/alternative;', '[^\\r\\n]*', '[^\\r\\n]*', '[^\\r\\n]*',
@@ -77,14 +84,15 @@ const LAYOUT = new RegExp(
     '(?<name>[^\\r\\n]{1,186})', '\\$(?<amount>\\d{1,3}(?:,\\d{3}){0,2}\\.\\d{2})', 'View purchase : https://[^\\r\\n]*', '', '',
     'You=E2=80=99ll see a charge from LINK=E2=80=8B\\.=E2=80=8BCOM\\* [^\\r\\n]*',
     'Date', '', `(?<month>${MONTHS.join('|')}) (?<day>\\d{1,2}), (?<year>\\d{4})`, '',
-    'Payment method', '[^\\r\\n]*', '[^\\r\\n]*', '[^\\r\\n]*',
-    'Receipt number', '[^\\r\\n]*', '(?<receipt>\\d{4}-\\d{4}) \\(Download\\) \\(https://dashboard\\.stripe\\.com/receipts/invoices/[^\\r\\n]*', '[^\\r\\n]*',
-    'Invoice number', '[^\\r\\n]*', '[^\\r\\n]*? \\(Download\\) \\(https://pay\\.stripe\\.com/invoice/acct_(?<seller>[0-9A-Za-z]{1,31})/live_',
+    'Payment method', '', '[^\\r\\n]*', '',
+    'Receipt number', '', '(?<receipt>\\d{4}-\\d{4}) \\(Download\\) \\(https://dashboard\\.stripe\\.com/receipts/invoices/[^\\r\\n]*', '',
+    'Invoice number', '', '[^ \\r\\n]{1,40} \\(Download\\) \\(https://pay\\.stripe\\.com/invoice/acct_(?<seller>[0-9A-Za-z]{1,31})/live_',
   ].join('\\r\\n'),
   'y',
 )
 
 function readPayment(body: string): ReceiptPayment {
+  if (body.length < HEAD) throw new Error('This receipt is too short')
   LAYOUT.lastIndex = 0
   const { name, amount, month, day, year, receipt, seller } = LAYOUT.exec(body.slice(0, HEAD).replaceAll('=\r\n', ''))?.groups ?? {}
   if (!seller) throw new Error('This receipt has a layout that is not supported yet. Only English receipts for a live payment in "$" are')

@@ -12,6 +12,7 @@ global HEAD: u32 = HEAD_BLOCKS * 64;
 global NAME_FIELDS: u32 = 6;
 global MAX_NAME: u32 = NAME_FIELDS * 31;
 global MAX_SELLER_ID: u32 = 31;
+global MAX_INVOICE_NUMBER: u32 = 40;
 
 global START: [u32; 8] =
     [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
@@ -56,6 +57,7 @@ fn main(
     to_length: u32,
     email_index: u32,
     email_length: u32,
+    subject_index: u32,
     signature_index: u32,
     body_hash_index: u32,
     head: [u8; HEAD],
@@ -80,7 +82,16 @@ fn main(
     let email = read_email(header, "to:".as_bytes(), to_index, to_length, email_index, email_length);
     assert(blind(email, email_length, email_blinding) == blinded_email, "Wrong email");
 
-    assert(read_payment(head).commit(payment_blinding) == payment_commitment, "Wrong payment details");
+    let text = Text::new(head);
+    assert_layout(text);
+    let payment = Payment {
+        seller_id: read_seller_id(text),
+        seller_name: read_name(text, header, subject_index),
+        receipt_number: read_receipt_number(text),
+        amount: read_amount(text),
+        date: read_date(text),
+    };
+    assert(payment.commit(payment_blinding) == payment_commitment, "Wrong payment details");
 
     (hash_head(head), read_body_hash(header, signature_index, body_hash_index))
 }
@@ -176,8 +187,9 @@ fn hash_head(head: [u8; HEAD]) -> [u32; 8] {
 }
 
 /// The plain text part that starts every receipt, with its lines numbered from the start of the body.
-/// A seller chooses the name and the statement descriptor, but neither can hold a line break, so line numbers
-/// show which text is whose.
+/// A seller chooses the name and the statement descriptor. Text with a line break could imitate other lines, so the
+/// name has to match the subject, which cannot hold one. Stripe allows 22 characters for the descriptor, which is too
+/// few to imitate anything.
 struct Text {
     bytes: [u8; HEAD],
     /// How many lines end before each position.
@@ -274,11 +286,8 @@ unconstrained fn find_line(lines: [u32; HEAD], number: u32) -> u32 {
     start
 }
 
-/// Reads a receipt in exactly the one layout that Link uses for a payment in English. Any other email from Link,
-/// such as a refund, has other lines.
-fn read_payment(head: [u8; HEAD]) -> Payment {
-    let text = Text::new(head);
-
+/// Checks the fixed lines of the one layout that Link uses for a payment in English.
+fn assert_layout(text: Text) {
     text.assert_line(1, "Content-Type: multipart/alternative;".as_bytes());
     text.assert_line(5, "Content-Type: text/plain;".as_bytes());
     text.assert_line(6, " charset=UTF-8".as_bytes());
@@ -295,29 +304,42 @@ fn read_payment(head: [u8; HEAD]) -> Payment {
     text.assert_line(16, []);
     text.assert_line(18, []);
     text.assert_line(19, "Payment method".as_bytes());
+    text.assert_line(20, []);
+    text.assert_line(22, []);
     text.assert_line(23, "Receipt number".as_bytes());
+    text.assert_line(24, []);
+    text.assert_line(26, []);
     text.assert_line(27, "Invoice number".as_bytes());
-
-    Payment {
-        seller_id: read_seller_id(text),
-        seller_name: read_name(text),
-        receipt_number: read_receipt_number(text),
-        amount: read_amount(text),
-        date: read_date(text),
-    }
+    text.assert_line(28, []);
 }
 
-fn read_name(text: Text) -> [Field; NAME_FIELDS] {
+/// Reads the seller's name, which has to be the same in the subject `Your Acme receipt`. Otherwise a name with line
+/// breaks could fill in a whole receipt of its own.
+fn read_name(text: Text, header: BoundedVec<u8, MAX_HEADER>, subject_index: u32) -> [Field; NAME_FIELDS] {
+    let subject = "subject:Your ".as_bytes();
+    assert_field_start(header, subject_index, subject);
+    let in_subject = subject_index + subject.len();
     let start = text.line(9);
     let mut name = [0; NAME_FIELDS];
     let mut inside = true;
+    let mut length = 0;
     for i in 0..MAX_NAME {
         let byte = text.bytes[start + i];
         inside &= byte != CR;
+        if inside {
+            assert(header.get(in_subject + i) == byte, "The subject has another name");
+            length += 1;
+        }
         name[i / 31] = name[i / 31] * 256 + if inside { byte as Field } else { 0 };
     }
     assert(!inside | (text.bytes[start + MAX_NAME] == CR), "The seller's name is too long");
-    assert(name[0] != 0, "The seller has no name");
+    assert(length != 0, "The seller has no name");
+    text.assert_text(start + length, [CR, LF]);
+    let end = " receipt".as_bytes();
+    for i in 0..end.len() {
+        assert(header.get(in_subject + length + i) == end[i], "The subject has another name");
+    }
+    assert_field_end(header, in_subject + length + end.len());
     name
 }
 
@@ -427,9 +449,16 @@ fn read_receipt_number(text: Text) -> Field {
 /// Reads the Stripe merchant ID from the link to the invoice. Test payments have another word than "live".
 fn read_seller_id(text: Text) -> Field {
     let before = " (Download) (https://pay.stripe.com/invoice/acct_".as_bytes();
-    // Safety: the checks below fix the line and the text before it.
-    let link = unsafe { find_link(text.bytes, text.line(29), before) };
-    assert(text.lines[link] == 29, "The invoice link is on the wrong line");
+    let line = text.line(29);
+    // Safety: the checks below leave only one position, because the link starts with the first space on the line.
+    let link = unsafe { find_link(text.bytes, line, before) };
+    assert((link > line) & (link - line <= MAX_INVOICE_NUMBER), "The invoice link is in the wrong place");
+    for i in 0..MAX_INVOICE_NUMBER {
+        if i < link - line {
+            let byte = text.bytes[line + i];
+            assert((byte != 0x20) & (byte != LF), "The invoice link is in the wrong place");
+        }
+    }
     text.assert_text(link, before);
     let start = link + before.len();
     let mut id = 0;

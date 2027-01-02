@@ -13,6 +13,7 @@ export interface ReceiptOptions {
   seller?: string
   descriptor?: string
   mode?: string
+  invoice?: string
   /** Bytes after the plain text, such as the attachments of a real receipt. */
   rest?: number
   /** Changes the body before it is signed. */
@@ -29,7 +30,9 @@ export class LocalLink {
   }
 
   receipt(options: ReceiptOptions = {}): string {
-    const { to = 'alex@example.com', from = 'Link <notifications@link.com>', subject = 'Your Acme receipt' } = options
+    const { to = 'alex@example.com', from = 'Link <notifications@link.com>' } = options
+    // A line break in the name cannot reach the subject.
+    const { subject = `Your ${(options.name ?? 'Acme').replaceAll('\r\n', ' ')} receipt` } = options
     const body = (options.edit ?? ((text) => text))(receiptBody(options))
     const headers = [['Date', 'Sat, 2 Jan 2027 01:02:03 +0000'], ['From', from], ['Reply-To', from], ['To', to], ['Message-ID', '<1@email.example>'], ['Subject', subject]]
     return this.sign(headers as [string, string][], body)
@@ -50,13 +53,13 @@ export class LocalLink {
 
 export function receiptBody(options: ReceiptOptions = {}): string {
   const { name = 'Acme', amount = '$12.34', date = 'January 2, 2027', number = '1234-5678', seller = '1AbCdEfGhIjKlMnO' } = options
-  const { descriptor = 'ACME', mode = 'live', rest = 3000 } = options
+  const { descriptor = 'ACME', mode = 'live', invoice = 'ABCDEFGH-0001', rest = 3000 } = options
   const text = [
     name, amount, `View purchase : https://app.link.com/view?pctx=3D${'a'.repeat(150)}`, '', '',
     `You=E2=80=99ll see a charge from LINK=E2=80=8B.=E2=80=8BCOM* ${descriptor} on your statement.`,
     'Date', '', date, '', 'Payment method', '', 'Visa =E2=80=A2=E2=80=A2=E2=80=A2=E2=80=A2 4242', '',
     'Receipt number', '', `${number} (Download) (https://dashboard.stripe.com/receipts/invoices/${'b'.repeat(150)}?s=3Dem)`, '',
-    'Invoice number', '', `ABCDEFGH-0001 (Download) (https://pay.stripe.com/invoice/acct_${seller}/${mode}_${'c'.repeat(150)}?s=3Dem)`, '',
+    'Invoice number', '', `${invoice} (Download) (https://pay.stripe.com/invoice/acct_${seller}/${mode}_${'c'.repeat(150)}?s=3Dem)`, '',
     'Need support?', '',
   ]
   return [

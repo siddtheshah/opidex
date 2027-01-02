@@ -28,7 +28,7 @@ The signature covers one hash of the whole body, so proving any detail means has
 
 1. A registered key of `link.com` signed the headers, and the sender is Link's receipt address.
 2. The only recipient is the blinded email, the same kind of value as in an email claim. Tagged emails are refused.
-3. The signed body starts with the plain text of a receipt for a live payment, in exactly the layout of the real one.
+3. The signed body starts with the plain text of a receipt for a live payment, in the layout of the real one.
 4. That text states the payment behind a **payment commitment**.
 
 The public values are the root of the key registry, the blinded email and the payment commitment. Nothing in them names a chain ([ADR 0009](0009-chains-and-continuity.md)).
@@ -37,7 +37,11 @@ The commitment is a Poseidon2 hash of a random blinding, the merchant ID, the re
 
 ### Reading the text
 
-Every line is found by its number from the start of the body. A seller chooses its name and its statement descriptor, but neither can hold a line break, so it cannot imitate another part of the receipt.
+Every line is found by its number from the start of the body, and the fixed lines are checked. The seller chooses some of the text, which must not imitate another part of the receipt:
+
+- **Name**: a name with line breaks could fill in a whole receipt for another seller. So the name also has to match the subject, `Your Acme receipt`, where a line break cannot stand.
+- **Statement descriptor**: [Stripe allows 22 characters](https://docs.stripe.com/get-started/account/statement-descriptors), too few to imitate the lines that follow.
+- **Invoice number**: it cannot contain a space, and the link with the merchant ID starts with one.
 
 ### Several proofs merged into one
 
@@ -54,7 +58,7 @@ Only the `final` proof leaves the device. The inner proofs are not zero-knowledg
 
 ### Measured
 
-The complete proof of the real receipt took 187 seconds with the command line engine on a cloud computer with four cores. It has five `body` and four `join` proofs.
+The complete proof of the real receipt took about 3 minutes with the command line engine on a cloud computer with four cores. It has five `body` and four `join` proofs.
 
 Hashing alone, with an earlier version that merged all five parts at once, took 151 seconds there and 47 seconds on a MacBook Air (M5). From single steps, the browser engine should need a few minutes on that MacBook. A complete proof in a browser has not been tried.
 
@@ -74,17 +78,19 @@ Hashing alone, with an earlier version that merged all five parts at once, took 
 - **Whose merchant ID**: it comes from the link to the invoice. Only one receipt has been seen, so it is not confirmed that the ID belongs to the seller and not to Link.
 - **Currency**: the receipt says only "$". The commitment holds the number as written, so nobody may call it US dollars yet.
 - **Layout**: only English receipts for a live payment in "$" are accepted. If Link changes one line, new receipts need a new circuit.
+- **Seller names**: names with letters outside ASCII are refused, because the subject encodes them differently. So are names over 186 characters. A seller could choose such a name to avoid complaints, so this has to be solved before launch.
 - **Other emails from Link**: refunds and reminders are expected to have other lines. None has been examined.
 - **Refunds**: a receipt does not show a later refund.
-- **Receipts from `stripe.com`** are not supported. Every `stripe.com` key found in DNS has 1,024 bits, which these circuits refuse.
+- **Receipts from `stripe.com`** are not supported. The project owner decided that Link receipts are enough for now. Every `stripe.com` key found in DNS has 1,024 bits, which these circuits refuse.
 - **No audit**: a mistake in the circuits could allow false payments.
 
 ## Blockers
 
 1. A second Link receipt from another seller, a refund and a receipt in another currency.
-2. The contract and attestor: a verifier, and a report that opens the commitment.
-3. One payment must count once. The receipt number and merchant ID are easy to guess, so the public mark of a used payment needs a secret, as in [ADR 0011](0011-reporting-on-localnet.md).
-4. Proving in a browser, with the memory and download that it needs.
+2. Seller names outside ASCII.
+3. The contract and attestor: a verifier, and a report that opens the commitment.
+4. One payment must count once. The receipt number and merchant ID are easy to guess, so the public mark of a used payment needs a secret, as in [ADR 0011](0011-reporting-on-localnet.md).
+5. Proving in a browser, with the memory and download that it needs.
 
 ## Consequences
 
