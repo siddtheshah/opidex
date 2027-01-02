@@ -13,10 +13,11 @@ export function createAttestorServer(
   deployment: Deployment,
 ): Server {
   const routes: Record<string, (body: unknown) => Promise<unknown>> = {
-    '/v1/payments/attest': (body) => service.attestPayment(body),
+    '/v1/reviews/ticket': (body) => service.signTicket(body),
     '/v1/entities/attest': (body) => service.attestEntity(body),
     '/v1/reviews': (body) => service.storeReview(body),
     '/v1/reports': (body) => reports.report(body),
+    '/v1/reports/current': (body) => reports.currentReport(body),
     '/v1/emails/lookup': (body) => emails.lookUp(body),
     '/v1/emails/open': (body) => emails.open(body),
     '/v1/emails/bind': (body) => emails.bind(body),

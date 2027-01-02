@@ -1,10 +1,10 @@
-import { AttestorError, encodeCurrency, entityIdFor, normalizeEmail, paymentKeyFor, type Payment } from '@opidex/protocol'
+import { AttestorError, encodeCurrency, entityIdFor, normalizeEmail, paymentKeyFor, type ReportedPayment } from '@opidex/protocol'
 import type { Hex } from 'viem'
 import type { EmailHasher } from './email-hasher.ts'
 import type { PaymentSource, SourceTransaction } from './types.ts'
 
 /** What a signed record says about a payment, whoever took part. */
-export type PaymentFacts = Pick<Payment, 'paymentKey' | 'amount' | 'currency' | 'paidAt' | 'proofType'>
+export type PaymentFacts = Omit<ReportedPayment, 'payerId' | 'payeeId'>
 
 export const transactionNotFound = () =>
   new AttestorError('TRANSACTION_NOT_FOUND', 'No payment matches this transaction ID')

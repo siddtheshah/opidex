@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { entityIdFor, opidexAbi, ProofType } from '@opidex/protocol'
+import { deadlineOf, deadlineWeekFor, entityIdFor, opidexAbi, ProofType } from '@opidex/protocol'
 import { createPublicClient, http } from 'viem'
 import { freePort, startLocalnet, type Localnet } from './stack.ts'
 
@@ -34,8 +34,9 @@ test('a customer reports a payment, the business reports it too, and it counts o
   assert.equal(reported.payerId, emailId)
   assert.equal(reported.payeeId, entityIdFor('mock', 'acct_mock_northwind'))
   assert.deepEqual([reported.amount, reported.currency, reported.proofType], [128000n, 'USD', ProofType.MockTransaction])
-  assert.equal(reported.paidAt, Date.parse('2026-11-14T16:20:00Z') / 1000)
-  assert.equal(new Date(reported.deadline * 1000).toISOString(), '2027-01-14T00:00:00.000Z')
+  const paidAt = Math.floor(Date.parse(localnet.transactions.find(({ id }) => id === transactionId)!.paidAt) / 1000)
+  assert.equal(reported.paidAt, paidAt)
+  assert.equal(reported.deadline, deadlineOf(deadlineWeekFor(BigInt(paidAt))))
 
   // The business finds the customer's report with its own evidence, before it reports anything.
   assert.deepEqual(await client.findReport(business), { ...reported, role: 'payee' })
@@ -58,7 +59,7 @@ test('two people who never joined can report at the same moment, and outsiders l
   assert.equal(await client.getEmailProfile(payer.payeeId), null)
 
   const stranger = { transactionId, party: { email: 'casey@example.com' } }
-  assert.equal(await client.findReport(stranger), null)
+  await assert.rejects(client.findReport(stranger), { code: 'TRANSACTION_NOT_FOUND' })
   await assert.rejects(client.reportTransaction(stranger), { code: 'TRANSACTION_NOT_FOUND' })
 
   // Everything public about the report: the event, and the transaction that carried it.
@@ -79,13 +80,30 @@ test('a payment that is not completed cannot be reported', async () => {
   await assert.rejects(localnet.client.reportTransaction(pending), { code: 'TRANSACTION_NOT_SETTLED' })
 })
 
-test('a payment that was corrected and reported again is found in its newest form', async () => {
+test('after a correction, and after undoing it, the report with the right amount is found', async () => {
   const { client, transactions } = localnet
   const input = { transactionId: 'pi_mock_brightline_001', party: { email: 'alex@example.com' } }
+  const transaction = transactions.find(({ id }) => id === input.transactionId)!
+  const original = transaction.amount
   const first = await client.reportTransaction(input)
-  transactions.find(({ id }) => id === input.transactionId)!.amount = 800000
+  transaction.amount = 800000
   const corrected = await client.reportTransaction(input)
   assert.notEqual(corrected.id, first.id)
   assert.equal(corrected.amount, 800000n)
   assert.deepEqual(await client.findReport(input), corrected)
+
+  // The first report is right again, although the other one is newer. The chain alone cannot tell.
+  transaction.amount = original
+  assert.deepEqual(await client.reportTransaction(input), first)
+  assert.deepEqual(await client.findReport(input), first)
+  const business = { ...input, party: { merchantId: 'acct_mock_brightline' } }
+  assert.deepEqual(await client.findReport(business), { ...first, role: 'payee' })
+
+  // Outdated reports are no answer to what was paid, whether there is one or several.
+  transaction.amount = 700000
+  assert.equal(await client.findReport(input), null)
+  const other = { transactionId: 'pi_mock_voltcart_002', party: { email: 'sam@example.com' } }
+  await client.reportTransaction(other)
+  transactions.find(({ id }) => id === other.transactionId)!.amount = 100
+  assert.equal(await client.findReport(other), null)
 })

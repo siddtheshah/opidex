@@ -11,7 +11,7 @@
       "merchantId": "acct_mock_northwind",
       "amount": 128000,
       "currency": "USD",
-      "paidAt": "2026-11-14T16:20:00Z",
+      "paidDaysAgo": 49,
       "status": "succeeded"
     },
     {
@@ -20,7 +20,7 @@
       "merchantId": "acct_mock_northwind",
       "amount": 64500,
       "currency": "USD",
-      "paidAt": "2026-12-02T09:05:00Z",
+      "paidDaysAgo": 31,
       "status": "succeeded"
     },
     {
@@ -29,7 +29,7 @@
       "merchantId": "acct_mock_northwind",
       "amount": 30000,
       "currency": "USD",
-      "paidAt": "2026-12-28T12:00:00Z",
+      "paidDaysAgo": 5,
       "status": "pending"
     },
     {
@@ -38,7 +38,16 @@
       "merchantId": "acct_mock_brightline",
       "amount": 845000,
       "currency": "USD",
-      "paidAt": "2026-10-21T18:45:00Z",
+      "paidDaysAgo": 40,
+      "status": "succeeded"
+    },
+    {
+      "id": "pi_mock_brightline_old",
+      "payerEmail": "alex@example.com",
+      "merchantId": "acct_mock_brightline",
+      "amount": 52000,
+      "currency": "USD",
+      "paidDaysAgo": 90,
       "status": "succeeded"
     },
     {
@@ -47,7 +56,7 @@
       "merchantId": "acct_mock_voltcart",
       "amount": 23999,
       "currency": "EUR",
-      "paidAt": "2026-12-11T21:10:00Z",
+      "paidDaysAgo": 22,
       "status": "succeeded"
     },
     {
@@ -56,7 +65,7 @@
       "merchantId": "acct_mock_voltcart",
       "amount": 8950,
       "currency": "EUR",
-      "paidAt": "2026-12-15T10:30:00Z",
+      "paidDaysAgo": 18,
       "status": "succeeded"
     },
     {
@@ -65,7 +74,7 @@
       "payeeEmail": "sam@example.com",
       "amount": 42000,
       "currency": "USD",
-      "paidAt": "2026-12-08T15:40:00Z",
+      "paidDaysAgo": 25,
       "status": "succeeded"
     },
     {
@@ -74,7 +83,16 @@
       "payeeEmail": "Sam+jobs@example.com",
       "amount": 18500,
       "currency": "USD",
-      "paidAt": "2026-12-19T11:15:00Z",
+      "paidDaysAgo": 14,
+      "status": "succeeded"
+    },
+    {
+      "id": "pi_mock_alex_self",
+      "payerEmail": "alex@example.com",
+      "payeeEmail": "alex@work.example",
+      "amount": 9900,
+      "currency": "USD",
+      "paidDaysAgo": 10,
       "status": "succeeded"
     }
   ]

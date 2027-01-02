@@ -10,13 +10,14 @@ import {
   entityIdFor,
   environmentSalt,
   openReport,
-  paymentFromJson,
   paymentKeyFor,
   ProofType,
   recordDomain,
   reportTypes,
-  type AttestedPayment,
+  ticketFromJson,
+  ticketTypes,
   type SealedReport,
+  type SignedTicket,
 } from '@opidex/protocol'
 import { verifyTypedData, type Address, type Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
@@ -32,87 +33,92 @@ import {
 } from '../src/index.ts'
 
 const signer = privateKeyToAccount(generatePrivateKey())
-const reviewer = privateKeyToAccount(generatePrivateKey()).address
 const contract: Address = `0x${'11'.repeat(20)}`
 const chainId = 31337
 const entityId = entityIdFor('mock', 'acct_1')
 const hashEmail = createEmailHasher(new Uint8Array(32).fill(7))
-const START = Date.parse('2026-12-01T00:00:00Z')
+const ENVIRONMENT = environmentSalt('test')
+const alex = { transactionId: 'pi_1', email: 'alex@example.com', entityId }
 
 const paid = {
   id: 'pi_1', payerEmail: 'alex@example.com', merchantId: 'acct_1', amount: 128000, currency: 'USD', paidAt: '2026-11-14T16:20:00Z', status: 'succeeded',
 } satisfies SourceTransaction
 
-function setup() {
+const merchants = [{ id: 'acct_1', name: 'Northwind Movers' }, { id: 'acct_2', name: 'Brightline' }]
+
+function setup(transactions: SourceTransaction[] = [paid, { ...paid, id: 'pi_pending', status: 'pending' }, { ...paid, id: 'pi_failed', status: 'failed' }]) {
   const stored: Uint8Array[] = []
-  const clock = { now: START }
   const service = new AttestorService({
-    signer, chainId, contract, emailId: hashEmail,
-    source: new MockPaymentSource(
-      [{ id: 'acct_1', name: 'Northwind Movers' }, { id: 'acct_2', name: 'Brightline' }],
-      [paid, { ...paid, id: 'pi_pending', status: 'pending' }, { ...paid, id: 'pi_failed', status: 'failed' }],
-    ),
+    signer, chainId, contract, environment: ENVIRONMENT, reports: setupReports(transactions).reports,
+    source: new MockPaymentSource(merchants, transactions),
     store: { store: async (content) => { stored.push(content); return 'a'.repeat(43) } },
-    now: () => clock.now,
   })
-  return { service, stored, clock }
+  return { service, stored }
 }
 
-const documentFor = ({ payment }: AttestedPayment) => ({
-  schema: 'opidex-review/1' as const,
-  entityId: payment.entityId,
-  paymentKey: payment.paymentKey,
+const documentFor = ({ ticket }: SignedTicket) => ({
+  schema: 'opidex-review/2' as const,
+  entityId: ticket.payeeId,
+  ticketId: ticket.id,
   title: 'Never arrived',
   body: 'The movers did not show up.',
 })
 
-test('attests a settled transaction to one reviewer', async () => {
+test('signs a ticket that names the report and the email that paid, without exact details', async () => {
   const { service } = setup()
-  const { payment, signature } = await service.attestPayment({ transactionId: ' pi_1 ', entityId, reviewer })
-  assert.equal(payment.paymentKey, paymentKeyFor('mock', 'pi_1'))
-  assert.equal(payment.reviewer, reviewer)
-  assert.equal(payment.amount, '128000')
-  assert.equal(payment.proofType, ProofType.MockTransaction)
-  assert.equal(Number(payment.expiresAt), START / 1000 + 900)
-  assert.ok(!JSON.stringify(payment).includes('pi_1'))
+  const { ticket, signature } = await service.signTicket({ ...alex, transactionId: ' pi_1 ', email: 'Alex+shop@example.com' })
+  const { reportId } = await setupReports().reports.currentReport(alex)
+  assert.deepEqual(ticket, {
+    id: ticket.id, reportId, payerId: hashEmail('alex@example.com'), payeeId: entityId,
+    amount: '100000', currency: '0x555344', proofType: ProofType.MockTransaction,
+  })
+  // Anyone with a transaction ID can work out the payment key, so it must not appear.
+  assert.ok(!JSON.stringify(ticket).includes(paymentKeyFor('mock', 'pi_1').slice(2)))
   assert.ok(
     await verifyTypedData({
       address: signer.address,
-      domain: attestationDomain(chainId, contract),
-      types: attestationTypes,
-      primaryType: 'Payment',
-      message: paymentFromJson(payment),
+      domain: recordDomain(ENVIRONMENT),
+      types: ticketTypes,
+      primaryType: 'ReviewTicket',
+      message: ticketFromJson(ticket),
       signature,
     }),
   )
 })
 
-test('refuses unknown, unsettled and mismatched transactions', async () => {
-  const { service } = setup()
-  const attest = (overrides: object) => service.attestPayment({ transactionId: 'pi_1', entityId, reviewer, ...overrides })
-  await assert.rejects(attest({ transactionId: 'pi_missing' }), { code: 'TRANSACTION_NOT_FOUND' })
-  await assert.rejects(attest({ transactionId: 'pi_pending' }), { code: 'TRANSACTION_NOT_SETTLED' })
-  await assert.rejects(attest({ transactionId: 'pi_failed' }), { code: 'TRANSACTION_NOT_SETTLED' })
-  await assert.rejects(attest({ entityId: entityIdFor('mock', 'acct_2') }), { code: 'ENTITY_MISMATCH' })
-  await assert.rejects(attest({ reviewer: 'casey' }), { code: 'INVALID_REQUEST' })
-  await assert.rejects(attest({ transactionId: '' }), { code: 'INVALID_REQUEST' })
-  await assert.rejects(service.attestPayment(null), { code: 'INVALID_REQUEST' })
+test('a corrected payment keeps its ticket ID, and another payment gets its own', async () => {
+  const { ticket } = await setup().service.signTicket(alex)
+  const corrected = (await setup([{ ...paid, amount: 120000 }]).service.signTicket(alex)).ticket
+  assert.equal(corrected.id, ticket.id)
+  assert.notEqual(corrected.reportId, ticket.reportId)
+  const second = setup([paid, { ...paid, id: 'pi_2' }]).service
+  assert.notEqual((await second.signTicket({ ...alex, transactionId: 'pi_2' })).ticket.id, ticket.id)
 })
 
-test('a payment to an email is attested only for the profile of that email account', async () => {
+test('refuses a ticket for unknown, unsettled and mismatched transactions, and for everyone but the payer', async () => {
+  const { service } = setup()
+  const sign = (overrides: object) => service.signTicket({ ...alex, ...overrides })
+  const unknown = { code: 'TRANSACTION_NOT_FOUND', message: 'No payment matches this transaction ID' }
+  await assert.rejects(sign({ transactionId: 'pi_missing' }), unknown)
+  await assert.rejects(sign({ email: 'sam@example.com' }), unknown)
+  await assert.rejects(sign({ transactionId: 'pi_pending' }), { code: 'TRANSACTION_NOT_SETTLED' })
+  await assert.rejects(sign({ transactionId: 'pi_failed' }), { code: 'TRANSACTION_NOT_SETTLED' })
+  await assert.rejects(sign({ entityId: entityIdFor('mock', 'acct_2') }), { code: 'ENTITY_MISMATCH' })
+  await assert.rejects(sign({ email: undefined, merchantId: 'acct_1' }), { code: 'NOT_THE_PAYER' })
+  await assert.rejects(sign({ email: undefined }), { code: 'INVALID_REQUEST' })
+  await assert.rejects(sign({ entityId: 'acct_1' }), { code: 'INVALID_REQUEST' })
+  await assert.rejects(sign({ transactionId: '' }), { code: 'INVALID_REQUEST' })
+  await assert.rejects(service.signTicket(null), { code: 'INVALID_REQUEST' })
+})
+
+test('a ticket for a payment to an email names only the profile of that email account', async () => {
   const { merchantId: _, ...details } = paid
-  const payeeEmail = 'Sam+jobs@example.com'
-  const service = new AttestorService({
-    signer, chainId, contract, emailId: hashEmail,
-    source: new MockPaymentSource([], [{ ...details, payeeEmail }]),
-    store: { store: async () => 'a'.repeat(43) },
-  })
-  const attest = (id: Hex) => service.attestPayment({ transactionId: 'pi_1', entityId: id, reviewer })
-  const attested = await attest(hashEmail('sam@example.com'))
-  assert.equal(attested.payment.entityId, hashEmail('sam@example.com'))
-  assert.ok(!JSON.stringify(attested).toLowerCase().includes('sam'))
-  await assert.rejects(attest(hashEmail('alex@example.com')), { code: 'ENTITY_MISMATCH' })
-  await assert.rejects(attest(entityId), { code: 'ENTITY_MISMATCH' })
+  const { service } = setup([{ ...details, payeeEmail: 'Sam+jobs@example.com' }])
+  const signed = await service.signTicket({ ...alex, entityId: hashEmail('sam@example.com') })
+  assert.equal(signed.ticket.payeeId, hashEmail('sam@example.com'))
+  assert.ok(!JSON.stringify(signed).toLowerCase().includes('sam'))
+  await assert.rejects(service.signTicket(alex), { code: 'ENTITY_MISMATCH' })
+  await assert.rejects(service.signTicket({ ...alex, email: 'sam@example.com' }), { code: 'NOT_THE_PAYER' })
 })
 
 test('attests only known business names', async () => {
@@ -121,53 +127,51 @@ test('attests only known business names', async () => {
   await assert.rejects(service.attestEntity({ entityId: entityIdFor('mock', 'acct_9') }), { code: 'ENTITY_NOT_FOUND' })
 })
 
-test('stores the exact encoded review for a valid attestation', async () => {
+test('stores the exact encoded review for a valid ticket', async () => {
   const { service, stored } = setup()
-  const attested = await service.attestPayment({ transactionId: 'pi_1', entityId, reviewer })
-  const document = documentFor(attested)
-  assert.deepEqual(await service.storeReview({ ...attested, document }), { arweaveTxId: 'a'.repeat(43) })
+  const signed = await service.signTicket(alex)
+  const document = documentFor(signed)
+  assert.deepEqual(await service.storeReview({ ...signed, document }), { arweaveTxId: 'a'.repeat(43) })
   assert.deepEqual(stored, [encodeReviewDocument(document)])
 })
 
-test('refuses to store text without a matching, current attestation', async () => {
-  const { service, stored, clock } = setup()
-  const attested = await service.attestPayment({ transactionId: 'pi_1', entityId, reviewer })
-  const document = documentFor(attested)
-  const altered = { ...attested, payment: { ...attested.payment, amount: '1' } }
+test('refuses to store text without a matching ticket', async () => {
+  const { service, stored } = setup()
+  const signed = await service.signTicket(alex)
+  const document = documentFor(signed)
+  const altered = { ...signed, ticket: { ...signed.ticket, amount: '1' } }
   await assert.rejects(service.storeReview({ ...altered, document }), { code: 'INVALID_ATTESTATION' })
-  const foreign = { ...document, paymentKey: paymentKeyFor('mock', 'pi_2') }
-  await assert.rejects(service.storeReview({ ...attested, document: foreign }), { code: 'INVALID_REQUEST' })
-  await assert.rejects(service.storeReview({ ...attested, document: { ...document, body: '' } }), { code: 'INVALID_REQUEST' })
+  const foreign = { ...document, ticketId: paymentKeyFor('mock', 'pi_2') }
+  await assert.rejects(service.storeReview({ ...signed, document: foreign }), { code: 'INVALID_REQUEST' })
+  await assert.rejects(service.storeReview({ ...signed, document: { ...document, body: '' } }), { code: 'INVALID_REQUEST' })
   await assert.rejects(service.storeReview({ document }), { code: 'INVALID_REQUEST' })
-  clock.now += 901_000
-  await assert.rejects(service.storeReview({ ...attested, document }), { code: 'INVALID_ATTESTATION' })
   assert.equal(stored.length, 0)
 })
 
-test('malformed signatures and payment fields are refusals, not server errors', async () => {
+test('malformed signatures and ticket fields are refusals, not server errors', async () => {
   const { service, stored } = setup()
-  const attested = await service.attestPayment({ transactionId: 'pi_1', entityId, reviewer })
-  const document = documentFor(attested)
-  const signatures = ['0x1234', `0x${'00'.repeat(65)}`, `${attested.signature.slice(0, -2)}05`]
+  const signed = await service.signTicket(alex)
+  const document = documentFor(signed)
+  const signatures = ['0x1234', `0x${'00'.repeat(65)}`, `${signed.signature.slice(0, -2)}05`]
   for (const signature of signatures) {
-    await assert.rejects(service.storeReview({ ...attested, signature, document }), { code: 'INVALID_ATTESTATION' })
+    await assert.rejects(service.storeReview({ ...signed, signature, document }), { code: 'INVALID_ATTESTATION' })
   }
-  const changes = [{ currency: '0x55534455' }, { proofType: 999 }, { proofType: 1.5 }, { expiresAt: '9'.repeat(20) }]
+  const changes = [{ currency: '0x55534455' }, { proofType: 999 }, { proofType: 1.5 }, { amount: '9'.repeat(39) }]
   for (const change of changes) {
-    const payment = { ...attested.payment, ...change }
-    await assert.rejects(service.storeReview({ ...attested, payment, document }), { code: 'INVALID_ATTESTATION' })
+    const ticket = { ...signed.ticket, ...change }
+    await assert.rejects(service.storeReview({ ...signed, ticket, document }), { code: 'INVALID_ATTESTATION' })
+  }
+  for (const change of [{ amount: 1 }, { amount: '-1' }, { id: '0x12' }, { currency: 'USD' }]) {
+    const ticket = { ...signed.ticket, ...change }
+    await assert.rejects(service.storeReview({ ...signed, ticket, document }), { code: 'INVALID_REQUEST' })
   }
   assert.equal(stored.length, 0)
 })
 
 test('a source fault is never signed, and its error does not name the transaction', async () => {
   for (const fault of [{ paidAt: 'yesterday' }, { amount: 0 }, { amount: -5 }, { amount: 1.5 }]) {
-    const service = new AttestorService({
-      signer, chainId, contract, emailId: hashEmail,
-      source: new MockPaymentSource([{ id: 'acct_1', name: 'A' }], [{ ...paid, id: 'pi_SECRET', ...fault }]),
-      store: { store: async () => assert.fail('nothing should be stored') },
-    })
-    await assert.rejects(service.attestPayment({ transactionId: 'pi_SECRET', entityId, reviewer }), (error: Error) => {
+    const { service } = setup([{ ...paid, id: 'pi_SECRET', ...fault }])
+    await assert.rejects(service.signTicket({ ...alex, transactionId: 'pi_SECRET' }), (error: Error) => {
       assert.match(error.message, /invalid date or amount/)
       assert.ok(!error.stack?.includes('pi_SECRET'))
       return true
@@ -200,12 +204,12 @@ test('HTTP maps failures to status codes', async (t) => {
   }
 
   assert.deepEqual(await (await fetch(`${url}/v1/config`)).json(), deployment)
-  assert.equal((await fetch(`${url}/v1/payments/attest`)).status, 405)
+  assert.equal((await fetch(`${url}/v1/reviews/ticket`)).status, 405)
   assert.equal((await post('/constructor', '{}')).status, 404)
-  assert.equal((await post('/v1/payments/attest', '{}', 'text/plain')).status, 415)
-  assert.equal((await post('/v1/payments/attest', '{')).body.error?.code, 'INVALID_REQUEST')
-  assert.equal((await post('/v1/payments/attest', `"${'x'.repeat(70_000)}"`)).status, 422)
-  const missing = await post('/v1/payments/attest', JSON.stringify({ transactionId: 'nope', entityId, reviewer }))
+  assert.equal((await post('/v1/reviews/ticket', '{}', 'text/plain')).status, 415)
+  assert.equal((await post('/v1/reviews/ticket', '{')).body.error?.code, 'INVALID_REQUEST')
+  assert.equal((await post('/v1/reviews/ticket', `"${'x'.repeat(70_000)}"`)).status, 422)
+  const missing = await post('/v1/reviews/ticket', JSON.stringify({ ...alex, transactionId: 'nope' }))
   assert.deepEqual([missing.status, missing.body.error?.code], [404, 'TRANSACTION_NOT_FOUND'])
 })
 
@@ -254,13 +258,11 @@ test('a binding connects an email ID to a fresh blinded email, and says nothing 
   assert.equal(relayed.length, 0)
 })
 
-const ENVIRONMENT = environmentSalt('test')
-
 function setupReports(transactions: SourceTransaction[] = [paid, { ...paid, id: 'pi_pending', status: 'pending' }]) {
   const relayed: { report: SealedReport; signature: Hex }[] = []
   const reports = new ReportService({
     signer, environment: ENVIRONMENT, emailId: hashEmail, reportKey: new Uint8Array(32).fill(9),
-    source: new MockPaymentSource([{ id: 'acct_1', name: 'Northwind Movers' }, { id: 'acct_2', name: 'Brightline' }], transactions),
+    source: new MockPaymentSource(merchants, transactions),
     relay: { report: async (report, signature) => { relayed.push({ report, signature }) } },
   })
   return { reports, relayed }
