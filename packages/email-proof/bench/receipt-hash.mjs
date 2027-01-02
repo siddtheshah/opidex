@@ -5,7 +5,8 @@ import { spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { arch, cpus, platform, tmpdir, totalmem } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 const root = process.cwd()
 const need = createRequire(join(root, 'packages/email-proof/package.json'))
 const load = async (name) => import(need.resolve(name))
@@ -74,7 +75,8 @@ fn main(start: pub [u32; 8], blocks: [[u32; 16]; ${BLOCKS}]) -> pub [u32; 8] {
     // The same engine that a browser runs, limited to 4 GB.
     const two = await merge(2); const w2 = (await new Noir(two.program).execute({ vk, h, proofs: proofs.slice(0, 2), pubs: pubs.slice(0, 2) })).witness
     const crs = process.env.CRS_PATH
-    const g1 = new Uint8Array(readFileSync(join(crs, 'bn254_g1_compressed.dat')).subarray(0, 2 ** 22 * 32)), g2 = new Uint8Array(readFileSync(join(crs, 'bn254_g2.dat')))
+    const g1 = new Uint8Array(readFileSync(join(crs, 'bn254_g1_compressed.dat')).subarray(0, 2 ** 22 * 32))
+    const { g2 } = await (await import(pathToFileURL(join(root, 'packages/email-proof/src/points.ts')).href)).loadProvingPoints()
     for (const [label, program, wit, verifierTarget] of [['part', part.program, witness, TARGET], ['merge 2', two.program, w2, TARGET]]) {
       const api = await Barretenberg.new({ backend: BackendType.WasmWorker, skipSrsInit: true })
       await api.srsInitSrs({ pointsBuf: g1, numPoints: g1.length / 32, g2Point: g2 })
