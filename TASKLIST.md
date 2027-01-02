@@ -7,8 +7,8 @@ Claim and complete items as described in [AGENTS.md](AGENTS.md). Open findings a
 Set by the project owner. Build the core functions in this order, in the contract, attestor and client. Build the apps once all four work.
 
 1. [Create and claim profiles](#1-create-and-claim-profiles): works on localnet for email accounts.
-2. [Report transactions](#2-report-transactions): next.
-3. [Post reviews](#3-post-reviews): works on localnet with mocked payments.
+2. [Report transactions](#2-report-transactions): works on localnet with mocked payments.
+3. [Post reviews](#3-post-reviews): works on localnet with mocked payments, for the side that paid.
 4. [Filter and search profiles by review score](#4-filter-and-search-profiles)
 5. [Frontend apps](#5-frontend-apps)
 
@@ -78,7 +78,7 @@ New record formats should follow the replay rules in [ADR 0009](contracts/opidex
 - [x] [Completed: Claude-Reports] Encrypt reports, so that both sides can read them and outsiders cannot.
 - [ ] Extend encrypted reports to on-chain payments, where the transaction ID and addresses are public, so the keys need an extra secret.
 - [ ] Send reports in weekly batches, so that their time does not hint at who reported.
-- [ ] Find a report without trying every one. An index or a date range would do.
+- [ ] Find a report without the attestor and without trying every one. An index or a date range would do.
 - [ ] Report every provable payment automatically from both the seller's software and the customer's app.
 
 ### Payment proof
@@ -94,7 +94,7 @@ The biggest unknown is whether a Stripe receipt proves the merchant, amount and 
 - [ ] Handle receipts sent from a merchant's own domain, or not sent at all. Label weaker proof separately.
 - [ ] Prove a payee's email from real payment evidence. Mocked payments can already name one.
 - [ ] Prototype checking receipts in a zero-knowledge proof, to remove the trusted attestor.
-- [ ] Leave payments between two emails of one profile out of volume and scores. The contract shows which emails one profile holds, see [ADR 0012](contracts/opidex/adrs/0012-profiles-with-several-emails.md).
+- [ ] Leave payments between two emails of one profile out of volume and scores. The contract refuses a review of one, unless the author releases the second email first or claims it later. It shows which emails one profile holds, see [ADR 0012](contracts/opidex/adrs/0012-profiles-with-several-emails.md).
 - [ ] Add on-chain payments as a source. Label them separately from card payments.
 
 ### Volume
@@ -109,6 +109,7 @@ Businesses can publish totals, but a person's spending must never become traceab
 ## 3. Post reviews
 
 - [x] [Completed: Claude-Profiles] Let a complaint name its payee by email, and create the unclaimed profile if there is none. Whoever claims the profile takes over its reviews.
+- [x] [Completed: Claude-Reviews] Require a payment report for every review, from a profile that holds the email that paid. Refuse reviews between two emails of one profile, stop publishing the exact amount and date, and find the right report after a correction is undone. See [ADR 0013](contracts/opidex/adrs/0013-reviews-from-reports.md).
 - [ ] Resume a submission that failed after the Arweave upload. Reuse the stored text and keep the customer's draft.
 - [ ] Apply the refund decision, including payments refunded after a review is posted. *Needs: Refunds.*
 - [ ] Limit each payment to one relayed upload, and add rate limits to the attestor.

@@ -10,7 +10,9 @@ const CONTRACT_ERRORS: Record<string, string> = {
   InvalidEmailProof: 'This does not prove that you control the email account.',
   WrongEmailOwner: 'Another profile holds this email account now.',
   EmailNotClaimed: 'Nobody holds this email account now. Claim it again first.',
-  AttestationExpired: 'The payment check expired. Submit again.',
+  ReviewsClosed: 'Reviews of this payment are closed.',
+  PayerEmailNotHeld: 'Your profile no longer holds the email that paid. Claim it again first.',
+  SelfReview: 'You cannot review a payment between two emails of your own profile.',
 }
 
 export function describeError(error: unknown): string {
@@ -22,9 +24,9 @@ export function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-/** Formats minor units exactly, using the currency's own number of decimals. */
+/** Formats minor units with the currency's own number of decimals, and without ".00", which would make a rounded amount look exact. */
 export function formatAmount(amount: bigint, currency: string): string {
-  const format = new Intl.NumberFormat('en-US', { style: 'currency', currency })
+  const format = new Intl.NumberFormat('en-US', { style: 'currency', currency, trailingZeroDisplay: 'stripIfInteger' })
   const decimals = format.resolvedOptions().maximumFractionDigits ?? 2
   const digits = amount.toString().padStart(decimals + 1, '0')
   const split = digits.length - decimals

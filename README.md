@@ -31,15 +31,18 @@ Leave that running and start the web app in a second terminal:
 npm run dev
 ```
 
-Open the URL Vite prints, register a profile, choose **Northwind Movers**, and submit a complaint with the transaction ID `pi_mock_northwind_001`. See the [installation guide](INSTALL.md) for other transactions, ports and troubleshooting.
+Open the URL Vite prints, register a profile, and claim `alex@example.com` under **Email profiles** with the mailbox password `mock-alex`. Then choose **Northwind Movers**, and submit a complaint with the transaction ID `pi_mock_northwind_001` and that email. See the [installation guide](INSTALL.md) for other transactions, ports and troubleshooting.
 
 ## How a review is published
 
-1. The customer registers a profile, with a handle, on the contract.
-2. They enter a transaction ID on a business's profile.
-3. The attestor looks up the payment and signs a record of it. The signature is valid for 15 minutes, for that customer's address only.
-4. The attestor's relay stores the review text on Arweave. The browser downloads it again and checks the hash.
-5. The customer's address sends the signed payment, the Arweave ID and the hash to the contract. The contract marks the payment as used and adds the review to the profile.
+1. The customer registers a profile, with a handle, and claims the email they paid with.
+2. They enter the transaction ID and that email on a business's profile.
+3. The attestor looks up the payment and signs a ticket, the right to review this payment once.
+4. If nobody has reported the payment yet, the app [reports it](#transaction-reports).
+5. The attestor's relay stores the review text on Arweave. The browser downloads it again and checks the hash.
+6. The customer's address sends the ticket, the Arweave ID and the hash to the contract. The contract checks the report and its deadline, and that the customer's profile holds the email that paid but not the one that was paid. Then it marks the ticket as used and adds the review to the profile.
+
+Readers see the week of the payment and an amount rounded to one digit, such as $1,000 for $1,280. See [ADR 0013](contracts/opidex/adrs/0013-reviews-from-reports.md) for the design.
 
 ## Email profiles
 
@@ -62,7 +65,7 @@ On localnet, a small mail server plays the part of the mail providers. Try `alex
 
 Either side of a completed payment can report it, even if the other side has never joined. The report goes on-chain encrypted, and besides the attestor only the two sides can open it, each with the transaction ID and its own email or merchant ID. Everyone else sees that some payment was reported, and when the time to review it ends. If both sides report a payment, it counts once.
 
-Reports work from the client library on localnet: see `reportTransaction` and `findReport` in [`client.ts`](packages/protocol/src/client.ts). Reviews do not use them yet. See [ADR 0011](contracts/opidex/adrs/0011-reporting-on-localnet.md) for the design.
+Reports work from the client library on localnet: see `reportTransaction` and `findReport` in [`client.ts`](packages/protocol/src/client.ts). Every review needs one. See [ADR 0011](contracts/opidex/adrs/0011-reporting-on-localnet.md) for the design.
 
 ## Workspace
 

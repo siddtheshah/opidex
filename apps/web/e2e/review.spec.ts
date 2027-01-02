@@ -1,4 +1,8 @@
 import { expect, test } from '@playwright/test'
+import { claim, claimed, findProfile } from './claim.ts'
+
+// Whoever complains has to claim the email that paid, and each claim makes a real proof in the browser.
+test.describe.configure({ timeout: 180_000 })
 
 test('register, then submit a review with a mocked transaction ID', async ({ page }) => {
   await page.goto('/')
@@ -11,6 +15,7 @@ test('register, then submit a review with a mocked transaction ID', async ({ pag
 
   const submit = async (transactionId: string) => {
     await page.getByLabel('Transaction ID').fill(transactionId)
+    await page.getByLabel('Email you paid with').fill('alex@example.com')
     await page.getByLabel('Title').fill('Never arrived')
     await page.getByLabel('What went wrong?').fill('Paid the deposit. The crew did not show up.')
     await page.getByRole('button', { name: 'Publish permanently' }).click()
@@ -20,10 +25,18 @@ test('register, then submit a review with a mocked transaction ID', async ({ pag
   await expect(page.getByRole('alert')).toHaveText('No payment matches this transaction ID')
 
   await submit('pi_mock_northwind_001')
+  await expect(page.getByRole('alert')).toHaveText('Claim the email account that paid before submitting a review')
+  await page.getByRole('button', { name: 'All businesses' }).click()
+  await findProfile(page, 'alex@example.com')
+  await claim(page, 'mock-alex')
+  await claimed(page)
+  await page.getByRole('button', { name: /Northwind Movers/ }).click()
+
+  await submit('pi_mock_northwind_001')
   await expect(page.getByRole('status')).toHaveText('Your complaint is published.')
   const review = page.getByRole('article')
   await expect(review).toContainText('Never arrived')
-  await expect(review).toContainText('@casey · paid $1,280.00 on Nov 14, 2026 · Mocked payment')
+  await expect(review).toContainText(/@casey · paid about \$1,000 in the week of \w{3} \d{1,2}, \d{4} · Mocked payment/)
   await expect(page.getByText('Unofficial profile · 1 complaint')).toBeVisible()
 
   await submit('pi_mock_northwind_001')
@@ -37,6 +50,10 @@ test('a published review is not reported as failed, and the wallet is locked mea
   await page.getByLabel('Choose a handle').fill('jordan')
   await page.getByRole('button', { name: 'Register profile' }).click()
   await expect(page.getByText('Signed in as @jordan')).toBeVisible()
+  // The mailbox decides, so this takes the email over from the test above.
+  await findProfile(page, 'alex@example.com')
+  await claim(page, 'mock-alex')
+  await claimed(page)
   await page.getByRole('button', { name: /Brightline Contracting/ }).click()
 
   // Hold the upload, so the form stays busy until the checks below are done.
@@ -50,6 +67,7 @@ test('a published review is not reported as failed, and the wallet is locked mea
   })
 
   await page.getByLabel('Transaction ID').fill('pi_mock_brightline_001')
+  await page.getByLabel('Email you paid with').fill('alex@example.com')
   await page.getByLabel('Title').fill('Unfinished job')
   await page.getByLabel('What went wrong?').fill('The crew left halfway through.')
   await page.getByRole('button', { name: 'Publish permanently' }).click()

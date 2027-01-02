@@ -38,11 +38,6 @@ export const opidexAbi = [
   },
   {
     "inputs": [],
-    "name": "AttestationExpired",
-    "type": "error"
-  },
-  {
-    "inputs": [],
     "name": "ClaimCodeExpired",
     "type": "error"
   },
@@ -113,11 +108,6 @@ export const opidexAbi = [
   },
   {
     "inputs": [],
-    "name": "InvalidPayment",
-    "type": "error"
-  },
-  {
-    "inputs": [],
     "name": "InvalidReport",
     "type": "error"
   },
@@ -128,12 +118,37 @@ export const opidexAbi = [
   },
   {
     "inputs": [],
+    "name": "InvalidTicket",
+    "type": "error"
+  },
+  {
+    "inputs": [],
     "name": "NotRegistered",
     "type": "error"
   },
   {
     "inputs": [],
+    "name": "NotReported",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "PayerEmailNotHeld",
+    "type": "error"
+  },
+  {
+    "inputs": [],
     "name": "PaymentAlreadyReviewed",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "ReviewsClosed",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "SelfReview",
     "type": "error"
   },
   {
@@ -160,11 +175,6 @@ export const opidexAbi = [
   {
     "inputs": [],
     "name": "WrongEmailOwner",
-    "type": "error"
-  },
-  {
-    "inputs": [],
-    "name": "WrongReviewer",
     "type": "error"
   },
   {
@@ -292,7 +302,13 @@ export const opidexAbi = [
       {
         "indexed": true,
         "internalType": "bytes32",
-        "name": "paymentKey",
+        "name": "ticketId",
+        "type": "bytes32"
+      },
+      {
+        "indexed": false,
+        "internalType": "bytes32",
+        "name": "reportId",
         "type": "bytes32"
       },
       {
@@ -818,7 +834,7 @@ export const opidexAbi = [
         "components": [
           {
             "internalType": "bytes32",
-            "name": "paymentKey",
+            "name": "ticketId",
             "type": "bytes32"
           },
           {
@@ -827,14 +843,9 @@ export const opidexAbi = [
             "type": "address"
           },
           {
-            "internalType": "uint64",
-            "name": "paidAt",
-            "type": "uint64"
-          },
-          {
-            "internalType": "uint128",
-            "name": "amount",
-            "type": "uint128"
+            "internalType": "uint32",
+            "name": "deadlineWeek",
+            "type": "uint32"
           },
           {
             "internalType": "bytes3",
@@ -845,6 +856,11 @@ export const opidexAbi = [
             "internalType": "enum Opidex.ProofType",
             "name": "proofType",
             "type": "uint8"
+          },
+          {
+            "internalType": "uint128",
+            "name": "amount",
+            "type": "uint128"
           },
           {
             "internalType": "uint64",
@@ -909,25 +925,6 @@ export const opidexAbi = [
     "name": "openEntity",
     "outputs": [],
     "stateMutability": "nonpayable",
-    "type": "function"
-  },
-  {
-    "inputs": [
-      {
-        "internalType": "bytes32",
-        "name": "paymentKey",
-        "type": "bytes32"
-      }
-    ],
-    "name": "paymentUsed",
-    "outputs": [
-      {
-        "internalType": "bool",
-        "name": "used",
-        "type": "bool"
-      }
-    ],
-    "stateMutability": "view",
     "type": "function"
   },
   {
@@ -1038,18 +1035,23 @@ export const opidexAbi = [
         "components": [
           {
             "internalType": "bytes32",
-            "name": "paymentKey",
+            "name": "id",
             "type": "bytes32"
           },
           {
             "internalType": "bytes32",
-            "name": "entityId",
+            "name": "reportId",
             "type": "bytes32"
           },
           {
-            "internalType": "address",
-            "name": "reviewer",
-            "type": "address"
+            "internalType": "bytes32",
+            "name": "payerId",
+            "type": "bytes32"
+          },
+          {
+            "internalType": "bytes32",
+            "name": "payeeId",
+            "type": "bytes32"
           },
           {
             "internalType": "uint128",
@@ -1062,23 +1064,13 @@ export const opidexAbi = [
             "type": "bytes3"
           },
           {
-            "internalType": "uint64",
-            "name": "paidAt",
-            "type": "uint64"
-          },
-          {
             "internalType": "enum Opidex.ProofType",
             "name": "proofType",
             "type": "uint8"
-          },
-          {
-            "internalType": "uint64",
-            "name": "expiresAt",
-            "type": "uint64"
           }
         ],
-        "internalType": "struct Opidex.Payment",
-        "name": "payment",
+        "internalType": "struct Opidex.ReviewTicket",
+        "name": "ticket",
         "type": "tuple"
       },
       {
@@ -1100,6 +1092,25 @@ export const opidexAbi = [
     "name": "submitReview",
     "outputs": [],
     "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "bytes32",
+        "name": "ticketId",
+        "type": "bytes32"
+      }
+    ],
+    "name": "ticketUsed",
+    "outputs": [
+      {
+        "internalType": "bool",
+        "name": "used",
+        "type": "bool"
+      }
+    ],
+    "stateMutability": "view",
     "type": "function"
   }
 ] as const

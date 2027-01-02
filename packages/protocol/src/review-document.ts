@@ -3,25 +3,25 @@ import { isBytes32 } from './attestation.ts'
 
 export const REVIEW_LIMITS = { title: 120, body: 5000 } as const
 
-/** The public, permanent JSON stored on Arweave. It never contains the raw transaction ID. */
+/** The public, permanent JSON stored on Arweave. It names the payment only by its ticket. */
 export interface ReviewDocument {
-  schema: 'opidex-review/1'
+  schema: 'opidex-review/2'
   entityId: Hex
-  paymentKey: Hex
+  ticketId: Hex
   title: string
   body: string
 }
 
 export function parseReviewDocument(value: unknown): ReviewDocument {
   if (typeof value !== 'object' || value === null) throw new Error('Review document must be an object')
-  const { schema, entityId, paymentKey, title, body } = value as Record<string, unknown>
-  if (schema !== 'opidex-review/1') throw new Error('Unsupported review document schema')
+  const { schema, entityId, ticketId, title, body } = value as Record<string, unknown>
+  if (schema !== 'opidex-review/2') throw new Error('Unsupported review document schema')
   if (!isBytes32(entityId)) throw new Error('Invalid review entity')
-  if (!isBytes32(paymentKey)) throw new Error('Invalid review payment key')
+  if (!isBytes32(ticketId)) throw new Error('Invalid review ticket')
   return {
     schema,
     entityId,
-    paymentKey,
+    ticketId,
     title: requireText('title', title),
     body: requireText('body', body),
   }
@@ -37,8 +37,8 @@ function requireText(field: 'title' | 'body', value: unknown): string {
 
 /** Serializes in a fixed key order, so the same review always has the same bytes and hash. */
 export function encodeReviewDocument(document: ReviewDocument): Uint8Array {
-  const { schema, entityId, paymentKey, title, body } = parseReviewDocument(document)
-  return new TextEncoder().encode(JSON.stringify({ schema, entityId, paymentKey, title, body }))
+  const { schema, entityId, ticketId, title, body } = parseReviewDocument(document)
+  return new TextEncoder().encode(JSON.stringify({ schema, entityId, ticketId, title, body }))
 }
 
 export const hashContent = (bytes: Uint8Array): Hex => sha256(bytes)

@@ -68,6 +68,12 @@ export const deadlineWeekFor = (paidAt: bigint): number =>
 /** The moment a deadline week ends, in Unix seconds. */
 export const deadlineOf = (week: number): number => week * Number(WEEK_SECONDS)
 
+/**
+ * The start of the week in which a payment with this deadline was made, in Unix seconds. Weeks run from Sunday to Sunday.
+ * Everyone can work it out from the report, so a review shows this one and no other week, which would narrow it down.
+ */
+export const paidWeekOf = (week: number): number => deadlineOf(week - 1) - Number(REVIEW_PERIOD_SECONDS)
+
 export const encodeReportedPayment = (payment: ReportedPayment): Hex =>
   encodeAbiParameters(paymentParameters, [
     payment.paymentKey,
@@ -137,7 +143,7 @@ export async function openReport(
 }
 
 /** Fixes the content without showing it. The secret stops anyone from testing guesses against it. */
-const reportIdFor = (plain: Hex, secret: Hex): Hex => sha256(concat([plain, secret]))
+export const reportIdFor = (plain: Hex, secret: Hex): Hex => sha256(concat([plain, secret]))
 
 const contentKey = (secret: Hex) => deriveKey(secret, '0x', `${LABEL}:content`)
 

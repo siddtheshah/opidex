@@ -2,6 +2,7 @@ import {
   createPublicClient,
   createWalletClient,
   http,
+  isAddressEqual,
   zeroAddress,
   type Address,
   type Hex,
@@ -11,10 +12,10 @@ import {
 import {
   decodeCurrency,
   isBytes32,
-  paymentFromJson,
+  ticketFromJson,
   type AttestedEntity,
-  type AttestedPayment,
   type ProofType,
+  type SignedTicket,
 } from './attestation.ts'
 import {
   CLAIM_SUBJECT,
@@ -24,7 +25,7 @@ import {
 } from './email.ts'
 import { AttestorError, type AttestorErrorCode } from './errors.ts'
 import { opidexAbi } from './generated/abi.ts'
-import { deadlineOf, openReport, type ReportedPayment, type ReportParty, type ReportRole } from './report.ts'
+import { deadlineOf, openReport, paidWeekOf, type ReportedPayment, type ReportParty, type ReportRole } from './report.ts'
 import {
   arweaveIdFromHex,
   arweaveIdToHex,
@@ -52,12 +53,14 @@ export interface EntitySummary {
 
 /** `document` is null when the stored text is unavailable or fails its on-chain hash check. */
 export interface PublishedReview {
-  paymentKey: Hex
+  ticketId: Hex
   reviewer: Address
   handle: string
+  /** Rounded to one significant digit. */
   amount: bigint
   currency: string
-  paidAt: number
+  /** Start of the week in which the payment was made. See `paidWeekOf`. */
+  paidWeek: number
   submittedAt: number
   proofType: ProofType
   arweaveTxId: string
@@ -105,6 +108,8 @@ export interface SubmitReviewInput extends ReviewInput {
 export interface ReviewInput {
   address: Address
   transactionId: string
+  /** The email that paid. The profile at `address` has to hold it. */
+  payerEmail: string
   title: string
   body: string
 }
@@ -232,12 +237,12 @@ export class OpidexClient {
         ])
         if (!handle) throw new Error(`Reviewer ${review.reviewer} has no registered handle`)
         return {
-          paymentKey: review.paymentKey,
+          ticketId: review.ticketId,
           reviewer: review.reviewer,
           handle,
           amount: review.amount,
           currency: decodeCurrency(review.currency),
-          paidAt: Number(review.paidAt),
+          paidWeek: paidWeekOf(review.deadlineWeek),
           submittedAt: Number(review.submittedAt),
           proofType: review.proofType as ProofType,
           arweaveTxId,
@@ -250,8 +255,8 @@ export class OpidexClient {
   }
 
   /**
-   * Attests the payment, stores the text on Arweave, checks the stored bytes, then records the review.
-   * An unopened entity gets its profile first.
+   * Reviews a payment that the profile at `address` made from one of its emails. It reports the payment if nobody has,
+   * stores the text on Arweave, checks the stored bytes, then records the review. An unopened entity gets its profile first.
    */
   submitReview(input: SubmitReviewInput): Promise<{ arweaveTxId: string }> {
     return this.#submitReview(input, () => this.openEntity(input.address, input.entityId))
@@ -264,31 +269,36 @@ export class OpidexClient {
   }
 
   async #submitReview(input: SubmitReviewInput, openProfile: () => Promise<unknown>): Promise<{ arweaveTxId: string }> {
-    const { address, entityId } = input
+    const { address, entityId, transactionId, payerEmail } = input
     if (!(await this.handleOf(address))) throw new Error('Register a profile before submitting a review')
 
-    const attested = await this.#post<AttestedPayment>('/v1/payments/attest', {
-      transactionId: input.transactionId,
-      entityId,
-      reviewer: address,
-    })
-    const payment = paymentFromJson(attested.payment)
-    const used = await this.#public.readContract({
-      ...this.#contract,
-      functionName: 'paymentUsed',
-      args: [payment.paymentKey],
-    })
+    const signed = await this.#post<SignedTicket>('/v1/reviews/ticket', { transactionId, email: payerEmail, entityId })
+    const ticket = ticketFromJson(signed.ticket)
+    // The contract checks all of this again. Checking first keeps a refused review off both chains.
+    const [used, payer, payee] = await Promise.all([
+      this.#public.readContract({ ...this.#contract, functionName: 'ticketUsed', args: [ticket.id] }),
+      this.getEmailProfile(ticket.payerId),
+      this.getEmailProfile(ticket.payeeId),
+    ])
     if (used) throw new Error('This transaction already has a review')
+    const holds = (profile: EmailProfile | null) => !!profile?.claim && isAddressEqual(profile.claim.owner.address, address)
+    if (!holds(payer)) throw new Error('Claim the email account that paid before submitting a review')
+    if (holds(payee)) throw new Error('You cannot review a payment between two emails of your own profile')
 
     const document: ReviewDocument = {
-      schema: 'opidex-review/1',
+      schema: 'opidex-review/2',
       entityId,
-      paymentKey: payment.paymentKey,
+      ticketId: ticket.id,
       title: input.title,
       body: input.body,
     }
     const contentHash = hashContent(encodeReviewDocument(document))
-    const { arweaveTxId } = await this.#post<{ arweaveTxId: string }>('/v1/reviews', { ...attested, document })
+
+    const report = await this.reportTransaction({ transactionId, party: { email: payerEmail } })
+    if (report.id !== ticket.reportId) throw new Error('The details of this payment just changed. Submit again')
+    if (report.deadline * 1000 <= Date.now()) throw new Error('Reviews of this payment are closed')
+
+    const { arweaveTxId } = await this.#post<{ arweaveTxId: string }>('/v1/reviews', { ...signed, document })
     if (hashContent(await this.#fetchContent(arweaveTxId)) !== contentHash) {
       throw new Error('The text stored on Arweave does not match the submitted review')
     }
@@ -308,7 +318,7 @@ export class OpidexClient {
         ...this.#contract,
         account: address,
         functionName: 'submitReview',
-        args: [payment, attested.signature, arweaveIdToHex(arweaveTxId), contentHash],
+        args: [ticket, signed.signature, arweaveIdToHex(arweaveTxId), contentHash],
       }),
     )
     return { arweaveTxId }
@@ -321,33 +331,32 @@ export class OpidexClient {
    */
   async reportTransaction({ transactionId, party }: ReportInput): Promise<TransactionReport> {
     const { reportId } = await this.#post<{ reportId: Hex }>('/v1/reports', { transactionId, ...party })
-    const report = await this.#findReport({ transactionId, party }, reportId)
+    const report = await this.#openReport({ transactionId, party }, reportId)
     if (!report) throw new Error('The relay did not record a report that you can read')
     return report
   }
 
   /**
-   * Finds the report of a payment without asking the attestor. Returns null if there is none that this side can open.
-   * If the payment was corrected and reported again, this is the newest report on this chain.
+   * Finds the report of a payment for one of its sides. Returns null if the payment, as it is now, has not been reported.
+   *
+   * A corrected payment can have several reports, and the chain cannot tell which one is right, because a correction can
+   * be undone. So this asks the attestor for the ID. Without the attestor, `openReport` still reads any report.
    */
-  findReport(input: ReportInput): Promise<TransactionReport | null> {
-    return this.#findReport(input)
+  async findReport({ transactionId, party }: ReportInput): Promise<TransactionReport | null> {
+    const { reportId } = await this.#post<{ reportId: Hex }>('/v1/reports/current', { transactionId, ...party })
+    return this.#openReport({ transactionId, party }, reportId)
   }
 
   async listReports(): Promise<PublicReport[]> {
     return (await this.#reportEvents()).map(({ args }) => toPublicReport(args))
   }
 
-  /** Nothing public says whom a report concerns, so this tries each one. */
-  async #findReport({ transactionId, party }: ReportInput, reportId?: Hex): Promise<TransactionReport | null> {
-    for (const { args } of (await this.#reportEvents(reportId)).reverse()) {
-      const payment = await openReport(args, transactionId.trim(), party)
-      if (payment) {
-        const { currency, paidAt } = payment
-        return { ...payment, ...toPublicReport(args), currency: decodeCurrency(currency), paidAt: Number(paidAt) }
-      }
-    }
-    return null
+  async #openReport({ transactionId, party }: ReportInput, reportId: Hex): Promise<TransactionReport | null> {
+    const [event] = await this.#reportEvents(reportId)
+    const payment = event && (await openReport(event.args, transactionId.trim(), party))
+    if (!payment) return null
+    const { currency, paidAt } = payment
+    return { ...payment, ...toPublicReport(event.args), currency: decodeCurrency(currency), paidAt: Number(paidAt) }
   }
 
   #reportEvents(reportId?: Hex) {
@@ -512,13 +521,13 @@ export class OpidexClient {
   /** One unavailable or altered document must not hide an entity's other reviews. */
   async #readDocument(
     arweaveTxId: string,
-    review: { contentHash: Hex; entityId: Hex; paymentKey: Hex },
+    review: { contentHash: Hex; entityId: Hex; ticketId: Hex },
   ): Promise<Pick<PublishedReview, 'document' | 'documentError'>> {
     try {
       const bytes = await this.#fetchContent(arweaveTxId)
       if (hashContent(bytes) !== review.contentHash) throw new Error('Stored text does not match its on-chain hash')
       const document = parseReviewDocument(JSON.parse(new TextDecoder().decode(bytes)))
-      if (document.entityId !== review.entityId || document.paymentKey !== review.paymentKey) {
+      if (document.entityId !== review.entityId || document.ticketId !== review.ticketId) {
         throw new Error('Stored text belongs to a different review')
       }
       return { document, documentError: null }

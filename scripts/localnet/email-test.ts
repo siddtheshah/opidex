@@ -2,8 +2,12 @@ import { parseSignedMessage, EmailProver } from '@opidex/email-proof'
 import { loadProvingPoints } from '@opidex/email-proof/points'
 import type { ProveEmail } from '@opidex/protocol'
 import type { Address } from 'viem'
+import { claimLocally } from './claim.ts'
 import type { EmailProvider, Log, MailAccount } from './email-providers/provider.ts'
-import { freePort, startLocalnet } from './stack.ts'
+import { daysAgo, freePort, startLocalnet } from './stack.ts'
+
+/** A localnet mailbox. Whoever complains has to hold the email that paid. */
+const CUSTOMER = 'alex@example.com'
 
 export interface EmailTestOptions {
   provider: EmailProvider
@@ -22,8 +26,8 @@ export async function runEmailTest({ provider, account, arweaveDirectory, saveMe
   const localnet = await startLocalnet({
     rpcPort: 0, arweavePort: await freePort(), attestorPort: 0, mailPort: 0, arweaveDirectory, signingKeys,
     transactions: [{
-      id: 'pi_mock_email_test', payerEmail: 'customer@example.com', payeeEmail: email,
-      amount: 42000, currency: 'USD', paidAt: '2026-12-01T12:00:00Z', status: 'succeeded',
+      id: 'pi_mock_email_test', payerEmail: CUSTOMER, payeeEmail: email,
+      amount: 42000, currency: 'USD', paidAt: daysAgo(30), status: 'succeeded',
     }],
   })
   let prover: EmailProver | undefined
@@ -31,8 +35,11 @@ export async function runEmailTest({ provider, account, arweaveDirectory, saveMe
     const { client, deployment } = localnet
     const [, owner, stranger] = (await client.localAddresses()) as [Address, Address, Address]
     await Promise.all([client.registerProfile(owner, 'owner'), client.registerProfile(stranger, 'stranger')])
+    prover = await EmailProver.start(deployment.signingKeys, await loadProvingPoints())
+    const prove: ProveEmail = prover.prove.bind(prover)
+    await claimLocally(localnet, stranger, CUSTOMER, prove)
     await client.submitEmailReview({
-      address: stranger, email, transactionId: 'pi_mock_email_test', title: 'Never arrived', body: 'A test complaint about a mocked payment.',
+      address: stranger, email, payerEmail: CUSTOMER, transactionId: 'pi_mock_email_test', title: 'Never arrived', body: 'A test complaint about a mocked payment.',
     })
     const { emailId } = await client.lookUpEmail(email)
     log('✓ A stranger complained about a mocked payment, which created an unclaimed profile for the email')
@@ -44,8 +51,6 @@ export async function runEmailTest({ provider, account, arweaveDirectory, saveMe
     const signed = parseSignedMessage(message)
     log(`✓ Got the message with the provider's signature. Its signed part has ${signed.header.length} bytes, and the limit is 1024`)
 
-    prover = await EmailProver.start(deployment.signingKeys, await loadProvingPoints())
-    const prove: ProveEmail = prover.prove.bind(prover)
     const started = Date.now()
     await client.claimEmail(owner, draft, message, prove)
     const profile = await client.getClaimedProfile(owner)

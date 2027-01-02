@@ -1,39 +1,17 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 import { EmailProver } from '@opidex/email-proof'
 import { loadProvingPoints } from '@opidex/email-proof/points'
 import { OpidexClient } from '@opidex/protocol'
+import { claim, claimed, findProfile, PROOF_TIMEOUT, send } from './claim.ts'
 
 // Every claim makes a real proof in the browser.
-const PROOF_TIMEOUT = 90_000
 test.describe.configure({ timeout: 240_000 })
-
-/** Starts a claim, sends its message from the localnet mailbox and proves it. */
-async function claim(page: Page, password: string, start = 'Is this yours? Claim it') {
-  await page.getByRole('button', { name: start }).click()
-  await send(page, password)
-  await expect(page.getByLabel('Original of the message')).toHaveValue(/^DKIM-Signature: /)
-  await page.getByRole('button', { name: 'Prove and claim' }).click()
-}
-
-async function send(page: Page, password: string) {
-  await page.getByLabel('Localnet mailbox password').fill(password)
-  await page.getByRole('button', { name: 'Send from localnet mailbox' }).click()
-}
-
-const claimed = (page: Page) =>
-  expect(page.getByRole('status').filter({ hasText: 'Your profile holds this email account and its complaints for the next year' })).toBeVisible({
-    timeout: PROOF_TIMEOUT,
-  })
 
 test('create an unclaimed email profile, then claim two emails for one profile', async ({ page }) => {
   await page.goto('/')
   await page.getByLabel('Localnet wallet').selectOption('2')
   const profile = page.getByRole('article', { name: 'Profile found' })
-  const find = async (email: string) => {
-    await page.getByLabel('Email account').fill(email)
-    await page.getByRole('button', { name: 'Find profile' }).click()
-    await expect(profile).toContainText(email)
-  }
+  const find = (email: string) => findProfile(page, email)
 
   await find('alex@example.com')
   await expect(profile).toContainText('No profile yet')
@@ -114,11 +92,17 @@ test('a complaint about an email account creates its unclaimed profile', async (
   await page.getByRole('button', { name: 'Register profile' }).click()
   await expect(page.getByText('Signed in as @taylor')).toBeVisible()
 
-  await page.getByLabel('Email account').fill('sam@example.com')
-  await page.getByRole('button', { name: 'Find profile' }).click()
   const profile = page.getByRole('article', { name: 'Profile found' })
+  const find = (email: string) => findProfile(page, email)
+  // Only whoever holds the email that paid can complain.
+  await find('alex@example.com')
+  await claim(page, 'mock-alex')
+  await claimed(page)
+
+  await find('sam@example.com')
   await expect(profile).toContainText('No profile yet')
   await page.getByLabel('Transaction ID').fill('pi_mock_sam_001')
+  await page.getByLabel('Email you paid with').fill('alex@example.com')
   await page.getByLabel('Title').fill('Fence never built')
   await page.getByLabel('What went wrong?').fill('Sam took the deposit and stopped answering.')
   await page.getByRole('button', { name: 'Publish permanently' }).click()
@@ -128,14 +112,9 @@ test('a complaint about an email account creates its unclaimed profile', async (
   await claim(page, 'mock-sam')
   await claimed(page)
   await expect(profile).toContainText('Claimed by @taylor · 1 complaint')
-  await expect(page.getByRole('article').filter({ hasText: 'Fence never built' })).toContainText('@taylor · paid $420.00')
+  await expect(page.getByRole('article').filter({ hasText: 'Fence never built' })).toContainText('@taylor · paid about $400 in the week of')
 
   // Another email of the same profile leads to the same complaints.
-  const find = async (email: string) => {
-    await page.getByLabel('Email account').fill(email)
-    await page.getByRole('button', { name: 'Find profile' }).click()
-    await expect(profile).toContainText(email)
-  }
   await find('hello@northwind.example')
   // Only the claim is under way here, so the complaint form must not say that it is publishing.
   let resume = () => {}
@@ -147,9 +126,9 @@ test('a complaint about an email account creates its unclaimed profile', async (
   resume()
   await claimed(page)
   const mine = page.getByRole('article', { name: 'Claimed email' })
-  await expect(mine).toHaveCount(2)
+  await expect(mine).toHaveCount(3)
   await expect(profile).toContainText('Claimed by @taylor · 1 complaint')
-  await expect(profile).toContainText('This profile holds 2 email accounts')
+  await expect(profile).toContainText('This profile holds 3 email accounts')
   await expect(page.getByRole('article').filter({ hasText: 'Fence never built' })).toBeVisible()
 
   // Someone else proves control of the same mailbox while this page is open.
@@ -188,6 +167,7 @@ test('a complaint about an email account creates its unclaimed profile', async (
     await route.continue()
   })
   await page.getByLabel('Transaction ID').fill('pi_mock_sam_002')
+  await page.getByLabel('Email you paid with').fill('hello@northwind.example')
   await page.getByLabel('Title').fill('Gate never built')
   await page.getByLabel('What went wrong?').fill('The same thing happened again.')
   await page.getByRole('button', { name: 'Publish permanently' }).click()

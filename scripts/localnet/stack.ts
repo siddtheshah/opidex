@@ -101,25 +101,29 @@ export async function startLocalnet(options: LocalnetOptions): Promise<Localnet>
       arweaveUrl: arlocal.url,
       signingKeys,
     }
-    const { merchants, transactions } = JSON.parse(await readFile(FIXTURES, 'utf8')) as {
+    const { merchants, transactions: fixtures } = JSON.parse(await readFile(FIXTURES, 'utf8')) as {
       merchants: Merchant[]
-      transactions: SourceTransaction[]
+      transactions: (SourceTransaction & { paidDaysAgo: number })[]
     }
+    const transactions: SourceTransaction[] = fixtures.map(({ paidDaysAgo, ...details }) => ({
+      ...details, paidAt: daysAgo(paidDaysAgo),
+    }))
     transactions.push(...(options.transactions ?? []))
     const source = new MockPaymentSource(merchants, transactions)
     // Like the attestor key, this lasts only as long as the local chain it belongs to.
     const emailId = createEmailHasher(randomBytes(32))
+    const relay = new ChainRelay(anvil.url, contractAddress, relayAddress)
+    const reports = new ReportService({
+      signer, environment, emailId, reportKey: randomBytes(32), source, relay,
+    })
     const service = new AttestorService({
       signer,
       chainId: deployment.chainId,
       contract: contractAddress,
-      emailId,
+      environment,
+      reports,
       source,
       store: await ArweaveStore.forArlocal(arlocal.url),
-    })
-    const relay = new ChainRelay(anvil.url, contractAddress, relayAddress)
-    const reports = new ReportService({
-      signer, environment, emailId, reportKey: randomBytes(32), source, relay,
     })
     const emails = new EmailProfileService({
       signer,
@@ -153,6 +157,9 @@ export async function startLocalnet(options: LocalnetOptions): Promise<Localnet>
     throw error
   }
 }
+
+/** Reviews close about two months after a payment, so mocked payments need dates that move along. */
+export const daysAgo = (days: number): string => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString()
 
 export async function freePort(): Promise<number> {
   const server = createServer().listen(0, '127.0.0.1')
