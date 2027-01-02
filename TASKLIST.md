@@ -96,6 +96,9 @@ The biggest unknown is whether a Stripe receipt proves the merchant, amount and 
 - [ ] Handle receipts sent from a merchant's own domain, or not sent at all. Label weaker proof separately.
 - [ ] Prove a payee's email from real payment evidence. Mocked payments can already name one.
 - [x] [Completed: Claude-Receipts] Prototype checking receipts in a zero-knowledge proof. It covers the whole receipt, for payments sold through Link. See [ADR 0014](contracts/opidex/adrs/0014-receipt-proofs.md).
+- [x] [Completed: Claude-Receipts] Prove a full refund from the refund email that Link signs, and tie it to its payment by the invoice. See [ADR 0016](contracts/opidex/adrs/0016-refund-proofs.md).
+- [ ] Examine a partial refund, and prove several refunds of one payment.
+- [ ] Let a customer contradict a refund that never arrived, before refunds change a score. A seller can cancel a card refund within 30 minutes and keep its email.
 - [ ] Connect receipt proofs to reports: generate the Solidity verifier, check the proof in the contract, and let the attestor open the commitment.
 - [ ] Make receipt proofs in the web app, with progress and the 67 MB of public points.
 - [ ] Accept receipts from sellers whose names have letters outside ASCII, `=` or double spaces. The subject writes them differently.

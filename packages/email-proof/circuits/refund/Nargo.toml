@@ -1,0 +1,9 @@
+[package]
+name = "opidex_receipt_refund"
+type = "bin"
+authors = ["Opidex"]
+compiler_version = ">=1.0.0"
+
+[dependencies]
+link = { path = "../link" }
+shared = { path = "../shared" }

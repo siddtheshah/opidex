@@ -5,6 +5,5 @@ authors = ["Opidex"]
 compiler_version = ">=1.0.0"
 
 [dependencies]
-# The same commits as in ../shared/Nargo.toml.
-poseidon = { tag = "v0.4.0", git = "https://github.com/noir-lang/poseidon" }
+link = { path = "../link" }
 shared = { path = "../shared" }

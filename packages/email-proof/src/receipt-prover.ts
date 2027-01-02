@@ -4,16 +4,16 @@ import { bytesToHex, hexToBytes, numberToHex, type Hex } from 'viem'
 import { Circuit, INNER, startEngine, type CircuitProof } from './circuit.ts'
 import circuits from './generated/receipt-circuits.json' with { type: 'json' }
 import { poseidon, type ProvingPoints } from './prover.ts'
-import { parseReceipt, type ReceiptPayment } from './receipt.ts'
-import { bodyParts, commitPayment, receiptInputs, type ReceiptStatement } from './receipt-inputs.ts'
+import { parseReceipt, type ReceiptDetails } from './receipt.ts'
+import { bodyParts, commitReceipt, receiptInputs, type ReceiptStatement } from './receipt-inputs.ts'
 import { KeyRegistry } from './registry.ts'
 
-export { commitPayment, type ReceiptStatement } from './receipt-inputs.ts'
-export { parseReceipt, type ReceiptPayment, type SignedReceipt } from './receipt.ts'
+export { commitReceipt, type ReceiptStatement } from './receipt-inputs.ts'
+export { isFullRefund, parseReceipt, type ReceiptDetails, type SignedReceipt } from './receipt.ts'
 
 export interface ReceiptProof extends CircuitProof {
   /** What the commitment in the proof hides. */
-  payment: ReceiptPayment
+  details: ReceiptDetails
 }
 
 /** A proof about one stretch of the body, and which circuit made it. */
@@ -24,7 +24,7 @@ interface Part extends CircuitProof {
 const JOIN_KEY = circuits.join.keyHash as Hex
 
 /**
- * Proves that Link signed a receipt to an email account, without showing the receipt. Several smaller proofs are
+ * Proves that Link signed a receipt or refund to an email account, without showing it. Several smaller proofs are
  * merged into one, because a browser cannot hold the whole body at once. Call `stop` to free its memory.
  */
 export class ReceiptProver {
@@ -50,12 +50,13 @@ export class ReceiptProver {
     }
   }
 
-  /** @param message The complete original of the receipt. */
+  /** @param message The complete original of the receipt or refund. */
   async prove(message: string, statement: ReceiptStatement): Promise<ReceiptProof> {
     const receipt = parseReceipt(message)
-    const commitment = await commitPayment(receipt.payment, statement.paymentBlinding, poseidon(this.#api))
+    const commitment = await commitReceipt(receipt.details, statement.detailsBlinding, poseidon(this.#api))
     const inputs = await receiptInputs(receipt, statement, this.registry, commitment)
-    const head = await new Circuit(this.#api, circuits.receipt, INNER).prove(inputs)
+    const first = receipt.details.kind === 'payment' ? 'receipt' : 'refund'
+    const head = await new Circuit(this.#api, circuits[first], INNER).prove(inputs)
 
     const body = new Circuit(this.#api, circuits.body, INNER)
     const state = head.publicInputs.slice(3, 11)
@@ -67,7 +68,8 @@ export class ReceiptProver {
     const rest = await this.#merge(parts)
 
     const proof = await new Circuit(this.#api, circuits.final, 'evm').prove({
-      receipt_verification_key: keyFields('receipt'),
+      receipt_verification_key: keyFields(first),
+      receipt_key: circuits[first].keyHash,
       receipt_proof: head.proof,
       rest_verification_key: keyFields(rest.circuit),
       rest_key: circuits[rest.circuit].keyHash,
@@ -76,9 +78,9 @@ export class ReceiptProver {
       body_hash: endOf(rest),
       registry_root: numberToHex(this.registry.root),
       blinded_email: statement.blindedEmail,
-      payment_commitment: numberToHex(commitment),
+      receipt_commitment: numberToHex(commitment),
     })
-    return { ...proof, payment: receipt.payment }
+    return { ...proof, details: receipt.details }
   }
 
   verify(proof: CircuitProof): Promise<boolean> {
@@ -123,7 +125,7 @@ const child = (part: Part) => ({
 })
 
 /** A verification key as the circuits read it: 32 bytes for each field. */
-export function keyFields(name: 'receipt' | 'body' | 'join'): Hex[] {
+export function keyFields(name: 'receipt' | 'refund' | 'body' | 'join'): Hex[] {
   const bytes = hexToBytes(circuits[name].verificationKey as Hex)
   return Array.from({ length: bytes.length / 32 }, (_, index) => bytesToHex(bytes.subarray(index * 32, index * 32 + 32)))
 }

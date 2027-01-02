@@ -1,6 +1,6 @@
 import { hexToBytes, type Hex } from 'viem'
 import { findKey, MAX_FIELD_VALUE, MAX_HEADER, signatureInputs, toBytes } from './inputs.ts'
-import { HEAD, LINK_DOMAIN, type ReceiptPayment, type SignedReceipt } from './receipt.ts'
+import { HEAD, LINK_DOMAIN, type ReceiptDetails, type SignedReceipt } from './receipt.ts'
 import type { FieldHash, KeyRegistry } from './registry.ts'
 
 const NAME_FIELDS = 6
@@ -14,19 +14,21 @@ export interface ReceiptStatement {
   email: string
   emailBlinding: Hex
   blindedEmail: Hex
-  /** Random, and below the size of a field. It hides the payment, whose details are easy to guess. */
-  paymentBlinding: bigint
+  /** Random, and below the size of a field. It hides the details, which are easy to guess. */
+  detailsBlinding: bigint
 }
 
-/** Commits to every detail of a payment. Whoever knows them and the blinding can check it. */
-export function commitPayment(payment: ReceiptPayment, blinding: bigint, hash: FieldHash): Promise<bigint> {
-  const name = toBytes(payment.sellerName.padEnd(NAME_FIELDS * FIELD_BYTES, '\0'))
+/** Commits to every detail of a payment or refund. Whoever knows them and the blinding can check it. */
+export function commitReceipt(details: ReceiptDetails, blinding: bigint, hash: FieldHash): Promise<bigint> {
+  const name = toBytes(details.sellerName.padEnd(NAME_FIELDS * FIELD_BYTES, '\0'))
   return hash([
     blinding,
-    pack(toBytes(payment.sellerId.padEnd(FIELD_BYTES, '\0'))),
-    BigInt(payment.receiptNumber.replace('-', '')),
-    payment.amount,
-    BigInt(payment.date),
+    details.kind === 'payment' ? 1n : 2n,
+    pack(toBytes(details.sellerId.padEnd(FIELD_BYTES, '\0'))),
+    pack(toBytes(details.invoiceId)),
+    BigInt(details.receiptNumber.replace('-', '')),
+    details.amount,
+    BigInt(details.date),
     ...Array.from({ length: NAME_FIELDS }, (_, index) => pack(name.subarray(index * FIELD_BYTES, (index + 1) * FIELD_BYTES))),
   ])
 }
@@ -52,10 +54,10 @@ export async function receiptInputs(receipt: SignedReceipt, statement: ReceiptSt
     body_hash_index: receipt.bodyHashIndex,
     head: [...toBytes(receipt.body.slice(0, HEAD))],
     email_blinding: [...hexToBytes(statement.emailBlinding)],
-    payment_blinding: String(statement.paymentBlinding),
+    details_blinding: String(statement.detailsBlinding),
     registry_root: String(registry.root),
     blinded_email: statement.blindedEmail,
-    payment_commitment: String(commitment),
+    receipt_commitment: String(commitment),
   }
 }
 

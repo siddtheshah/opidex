@@ -25,7 +25,7 @@ Contract, localnet and browser tests start their own chains on free or separate 
 - Test refusals by name. Contract tests assert the custom error, and attestor tests assert the `code`. A bare "it throws" can pass for the wrong reason.
 - When adding a field to `ReviewTicket`, update `Opidex.sol`, its type hash, `ticketTypes` and the altered-field list in `opidex.test.ts` together.
 - `packages/protocol/src/generated/abi.ts` is generated. A contract test fails if it is out of date.
-- `npm run test:receipt-proof --workspace=@opidex/email-proof` makes complete receipt proofs. It takes about five minutes and 3 GB of memory, so `npm test` and CI leave it out. Run it when the receipt circuits or their prover change.
+- `npm run test:receipt-proof --workspace=@opidex/email-proof` makes complete receipt and refund proofs. It takes about six minutes and 3 GB of memory, so `npm test` and CI leave it out. Run it when the receipt circuits or their prover change.
 - `packages/email-proof/src/generated` and `contracts/opidex/src/generated` come from the circuit. Commit both together, because the verifier accepts proofs from its own circuit only.
 - A proof takes about 8 seconds. Test circuit refusals by running the circuit without proving, and keep full proofs for the localnet and browser tests.
 - Never add a test-only bypass to the contract or attestor. Add a fixture or a `PaymentSource` instead.
