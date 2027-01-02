@@ -8,7 +8,7 @@
 
 npm installs everything else at pinned versions: the Solidity compiler, [anvil](https://getfoundry.sh/anvil/overview) (a local Ethereum node) and [arlocal](https://github.com/textury/arlocal) (a local Arweave gateway).
 
-The email proof also needs about 8 MB of public data from the [Aztec Ignition ceremony](https://github.com/AztecProtocol/ignition-verification). It is downloaded once, checked against a pinned hash and kept in `packages/email-proof/points`.
+The email proof also needs about 8 MB of public data from the [Aztec Ignition ceremony](https://github.com/AztecProtocol/ignition-verification). It is downloaded once, checked against a pinned hash and kept in `packages/email-proof/points`. Receipt proofs need about 67 MB more, and only when you make one.
 
 ## Set up
 

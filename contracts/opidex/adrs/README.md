@@ -15,6 +15,7 @@
 | [0011](0011-reporting-on-localnet.md) | Encrypted transaction reports on localnet | Proposed, built for localnet | 2027-01-01 |
 | [0012](0012-profiles-with-several-emails.md) | One profile with several emails | Proposed, built for localnet, replaces parts of 0008 and 0010 | 2027-01-01 |
 | [0013](0013-reviews-from-reports.md) | Reviews backed by payment reports | Proposed, built for localnet, replaces parts of 0002 and 0011 | 2027-01-02 |
+| [0014](0014-receipt-proofs.md) | Proving a payment from its receipt email | Proposed, prototype | 2027-01-02 |
 
 When a later record replaces only part of an earlier one, the replaced part is marked there and the rest still applies.
 

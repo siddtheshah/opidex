@@ -85,7 +85,9 @@ New record formats should follow the replay rules in [ADR 0009](contracts/opidex
 
 The biggest unknown is whether a Stripe receipt proves the merchant, amount and payment ID without the seller's help. Settle that before building on it. Background is in [ADR 0002](contracts/opidex/adrs/0002-payment-attestations.md) and [ADR 0004](contracts/opidex/adrs/0004-linked-transaction-accounts.md).
 
-- [ ] Save one real Stripe receipt as an `.eml` file outside the repository, and record which fields its DKIM signature covers.
+- [x] [Completed: Claude-Receipts] Save one real Stripe receipt as an `.eml` file outside the repository, and record which fields its DKIM signature covers. Done for a receipt sold through Link, see [ADR 0014](contracts/opidex/adrs/0014-receipt-proofs.md).
+- [ ] Check a Link receipt from a second seller, to confirm that the merchant ID is the seller's.
+- [ ] Later: support receipts sent from `stripe.com`. Link is the only format for now, as the project owner decided.
 - [ ] Using the real receipt from the item above, check whether a resent copy can be told apart, and whether the signature covers the payment ID and a tagged recipient email.
 - [ ] Using both sides' evidence for one real Stripe payment, check whether each side can get the same payment ID.
 - [ ] Using a real Stripe payment, record what the receipt proves about the business, and which signed evidence the seller holds that names the customer and the same payment ID.
@@ -93,7 +95,11 @@ The biggest unknown is whether a Stripe receipt proves the merchant, amount and 
 - [ ] Add a Stripe receipt `PaymentSource` that requires the original receipt, so a transaction ID alone is not enough to claim a payment.
 - [ ] Handle receipts sent from a merchant's own domain, or not sent at all. Label weaker proof separately.
 - [ ] Prove a payee's email from real payment evidence. Mocked payments can already name one.
-- [ ] Prototype checking receipts in a zero-knowledge proof, to remove the trusted attestor.
+- [x] [Completed: Claude-Receipts] Prototype checking receipts in a zero-knowledge proof. It covers the whole receipt, for payments sold through Link. See [ADR 0014](contracts/opidex/adrs/0014-receipt-proofs.md).
+- [ ] Connect receipt proofs to reports: generate the Solidity verifier, check the proof in the contract, and let the attestor open the commitment.
+- [ ] Make receipt proofs in the web app, with progress and the 67 MB of public points.
+- [ ] Accept receipts from sellers whose names have letters outside ASCII, `=` or double spaces. The subject writes them differently.
+- [ ] Find out which currency "$" means on a receipt.
 - [ ] Leave payments between two emails of one profile out of volume and scores. The contract refuses a review of one, unless the author releases the second email first or claims it later. It shows which emails one profile holds, see [ADR 0012](contracts/opidex/adrs/0012-profiles-with-several-emails.md).
 - [ ] Add on-chain payments as a source. Label them separately from card payments.
 

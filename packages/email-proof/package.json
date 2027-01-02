@@ -6,13 +6,15 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./receipt": "./src/receipt-prover.ts",
     "./points": "./src/points.ts",
     "./points/*": "./points/*"
   },
   "scripts": {
-    "build": "node scripts/build-circuit.ts",
+    "build": "node scripts/build-circuit.ts && node scripts/build-receipt-circuits.ts",
     "points": "node src/points.ts",
-    "test": "node --test test/*.test.ts"
+    "test": "node --test test/*.test.ts",
+    "test:receipt-proof": "node --test test/receipt-proof.slow.ts"
   },
   "dependencies": {
     "@aztec/bb.js": "5.3.0",

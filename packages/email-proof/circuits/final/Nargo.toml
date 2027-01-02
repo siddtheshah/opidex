@@ -1,0 +1,8 @@
+[package]
+name = "opidex_receipt_final"
+type = "bin"
+authors = ["Opidex"]
+compiler_version = ">=1.0.0"
+
+[dependencies]
+
