@@ -6,6 +6,8 @@ export type AttestorErrorCode =
   | 'ENTITY_MISMATCH'
   | 'SELF_PAYMENT'
   | 'NOT_THE_PAYER'
+  | 'NOT_THE_PAYEE'
+  | 'CURRENCY_NOT_SUPPORTED'
   | 'INVALID_ATTESTATION'
   | 'NOT_FOUND'
   | 'METHOD_NOT_ALLOWED'

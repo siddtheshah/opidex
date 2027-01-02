@@ -4,11 +4,14 @@ import type { Address, Hex } from 'viem'
 import type { Wallet } from './App.tsx'
 import { sendLocalMail, proveEmail } from './email-claim.ts'
 import { complaints, describeError, formatDate } from './format.ts'
+import { VolumeForm } from './VolumeForm.tsx'
 import { ReviewForm, ReviewList, useReviews } from './Reviews.tsx'
 
 interface Props {
   client: OpidexClient
   wallet: Wallet
+  /** Updates the rest of the page. Never rejects. */
+  onChanged(): Promise<void>
   busy: boolean
   setBusy(busy: boolean): void
 }
@@ -22,7 +25,7 @@ interface Found {
 }
 
 /** Finds, creates and claims profiles that belong to an email account. */
-export function EmailProfiles({ client, wallet, busy, setBusy }: Props) {
+export function EmailProfiles({ client, wallet, onChanged, busy, setBusy }: Props) {
   const [email, setEmail] = useState('')
   const [draft, setDraft] = useState<EmailClaimDraft | null>(null)
   const [found, setFound] = useState<Found | null>(null)
@@ -74,6 +77,7 @@ export function EmailProfiles({ client, wallet, busy, setBusy }: Props) {
   }, [loadMine, wallet.handle])
 
   async function reload() {
+    await onChanged()
     await loadMine()
     if (found) await show(found.email)
   }
@@ -163,6 +167,15 @@ export function EmailProfiles({ client, wallet, busy, setBusy }: Props) {
             </p>
           )}
           {isMine && <p className="muted">Your profile holds this email account.</p>}
+          {isMine && (
+            <VolumeForm
+              key={found.emailId}
+              busy={busy}
+              run={run}
+              onQuote={(transactionIds) => client.quoteVolume(found.email, transactionIds)}
+              onPay={(quote) => run(() => client.payForVolume(wallet.address, quote), 'These sales now count towards your score.', reload)}
+            />
+          )}
           {wallet.handle ? (
             draft ? (
               <ClaimForm
@@ -194,9 +207,14 @@ export function EmailProfiles({ client, wallet, busy, setBusy }: Props) {
           email={found.email}
           emailId={found.emailId}
           holder={found.holder?.address}
-          onPublished={() => show(found.email).catch((cause: unknown) =>
-            setResult({ error: true, message: `This page could not update. Reload to see your complaint. (${describeError(cause)})` }),
-          )}
+          onPublished={async () => {
+            await Promise.all([
+              onChanged(),
+              show(found.email).catch((cause: unknown) =>
+                setResult({ error: true, message: `This page could not update. Reload to see your complaint. (${describeError(cause)})` }),
+              ),
+            ])
+          }}
         />
       )}
 
@@ -313,7 +331,7 @@ function ClaimForm({ draft, handle, busy, run, onProve, onRestart }: ClaimProps)
   )
 }
 
-interface ComplaintProps extends Props {
+interface ComplaintProps extends Omit<Props, 'onChanged'> {
   email: string
   emailId: Hex
   holder: Address | undefined

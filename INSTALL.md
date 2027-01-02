@@ -49,10 +49,12 @@ To change a port, copy `.env.example` to `.env`. The web app reads the same file
 | `pi_mock_brightline_001` | `alex@example.com` | Brightline Contracting | Accepted |
 | `pi_mock_brightline_old` | `alex@example.com` | Brightline Contracting | Refused: paid 90 days ago, so its reviews are closed |
 | `pi_mock_voltcart_001`, `pi_mock_voltcart_002` | `alex@work.example`, `sam@example.com` | VoltCart Electronics | Accepted from the client library. It has no profile yet, so the web app doesn't list it. |
-| `pi_mock_sam_001`, `pi_mock_sam_002` | `alex@example.com`, `hello@northwind.example` | None. Paid to `sam@example.com` | Accepted under **Email profiles**, after you find that email |
+| `pi_mock_sam_001`, `pi_mock_sam_002`, `pi_mock_sam_003` | `alex@example.com`, `hello@northwind.example`, `alex@work.example` | None. Paid to `sam@example.com` | Accepted under **Email profiles**, after you find that email |
 | `pi_mock_alex_self` | `alex@example.com` | None. Paid to `alex@work.example` | Refused if your profile holds both emails |
 
 The result is for reviews, after your profile has claimed the email that paid. Dates are relative to the day you start the localnet. Every completed payment can also be reported from the client library, by its customer or its payee.
+
+To see a score, claim `sam@example.com`, find it under **Email profiles**, and enter its three transaction IDs under **Count your sales**. The fee of 5% and the price of ETH are made up for localnet.
 
 Edit [`fixtures/localnet/transactions.json`](fixtures/localnet/transactions.json) and restart the localnet to add more.
 

@@ -26,7 +26,7 @@ test('register, then submit a review with a mocked transaction ID', async ({ pag
 
   await submit('pi_mock_northwind_001')
   await expect(page.getByRole('alert')).toHaveText('Claim the email account that paid before submitting a review')
-  await page.getByRole('button', { name: 'All businesses' }).click()
+  await page.getByRole('button', { name: 'All profiles' }).click()
   await findProfile(page, 'alex@example.com')
   await claim(page, 'mock-alex')
   await claimed(page)
@@ -37,11 +37,31 @@ test('register, then submit a review with a mocked transaction ID', async ({ pag
   const review = page.getByRole('article')
   await expect(review).toContainText('Never arrived')
   await expect(review).toContainText(/@casey · paid about \$1,000 in the week of \w{3} \d{1,2}, \d{4} · Mocked payment/)
-  await expect(page.getByText('Unofficial profile · 1 complaint')).toBeVisible()
+  await expect(page.getByText('Unofficial profile · 1 complaint · score 99.2% (mocked): about $1,000 in complaints, no counted sales')).toBeVisible()
 
   await submit('pi_mock_northwind_001')
   await expect(page.getByRole('alert')).toHaveText('This transaction already has a review')
   await expect(page.getByRole('article')).toHaveCount(1)
+
+  // The list read the new totals from the contract. A search stays while a profile is open.
+  await page.getByRole('button', { name: 'All profiles' }).click()
+  const listed = page.getByRole('region', { name: 'Search profiles' }).getByRole('listitem')
+  // Other tests share this localnet and leave registered profiles behind.
+  await page.getByRole('combobox', { name: 'Kind' }).selectOption('Businesses')
+  const northwind = 'Northwind Movers1 complaint · score 99.2% (mocked): about $1,000 in complaints, no counted sales'
+  const brightline = 'Brightline Contracting0 complaints · score 57.7%: no counted sales'
+  await expect(listed).toHaveText([brightline, northwind])
+  await page.getByLabel('Sort by').selectOption('Worst score')
+  await expect(listed).toHaveText([northwind, brightline])
+  await page.getByRole('combobox', { name: 'Complaints', exact: true }).selectOption('None')
+  await expect(listed).toHaveText([/Brightline Contracting/])
+  await page.getByRole('combobox', { name: 'Complaints', exact: true }).selectOption('Any number')
+  await page.getByLabel('Name or handle').fill('north')
+  await expect(listed).toHaveCount(1)
+  await listed.getByRole('button').click()
+  await page.getByRole('button', { name: 'All profiles' }).click()
+  await expect(page.getByLabel('Name or handle')).toHaveValue('north')
+  await expect(listed).toHaveCount(1)
 })
 
 test('a published review is not reported as failed, and the wallet is locked meanwhile', async ({ page }) => {
@@ -72,7 +92,7 @@ test('a published review is not reported as failed, and the wallet is locked mea
   await page.getByLabel('What went wrong?').fill('The crew left halfway through.')
   await page.getByRole('button', { name: 'Publish permanently' }).click()
   await expect(page.getByLabel('Localnet wallet')).toBeDisabled()
-  await expect(page.getByRole('button', { name: 'All businesses' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'All profiles' })).toBeDisabled()
   release()
 
   await expect(page.getByRole('status')).toHaveText('Your complaint is published.')

@@ -18,6 +18,7 @@ import {
   ticketTypes,
   type SealedReport,
   type SignedTicket,
+  type VolumeStatement,
 } from '@opidex/protocol'
 import { verifyTypedData, type Address, type Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
@@ -28,6 +29,7 @@ import {
   EmailProfileService,
   MockPaymentSource,
   ReportService,
+  VolumeService,
   type EmailProfileRelay,
   type SourceTransaction,
 } from '../src/index.ts'
@@ -194,7 +196,7 @@ test('fixtures must be consistent', () => {
 test('HTTP maps failures to status codes', async (t) => {
   const { service } = setup()
   const deployment = { chainId, contract, rpcUrl: 'http://rpc', arweaveUrl: 'http://ar', signingKeys: [] }
-  const server = createAttestorServer(service, setupEmails().emails, setupReports().reports, deployment).listen(0, '127.0.0.1')
+  const server = createAttestorServer(service, setupEmails().emails, setupReports().reports, setupVolume().volume, deployment).listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => { server.closeAllConnections(); server.close() })
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
@@ -316,4 +318,49 @@ test('a payment to oneself is not reported, and a corrected payment gets its own
   const first = await setupReports().reports.report({ transactionId: 'pi_1', merchantId: 'acct_1' })
   const corrected = setupReports([{ ...paid, amount: 120000 }]).reports
   assert.notDeepEqual(await corrected.report({ transactionId: 'pi_1', merchantId: 'acct_1' }), first)
+})
+
+function setupVolume(transactions: SourceTransaction[] = [paid]) {
+  const { reports, relayed } = setupReports(transactions)
+  const volume = new VolumeService({ signer, chainId, contract, reports, weiPerUnit: { USD: 10n, EUR: 11n } })
+  return { volume, relayed }
+}
+
+test('signs one total of rounded sales for each currency, and reports each sale once', async () => {
+  const { merchantId: _, ...details } = paid
+  const sale = (id: string, amount: number, currency = 'USD'): SourceTransaction =>
+    ({ ...details, id, amount, currency, payeeEmail: 'sam@example.com' })
+  const own: SourceTransaction = { ...details, id: 'pi_own', payerEmail: 'sam@example.com', payeeEmail: 'alex@example.com' }
+  const { volume, relayed } = setupVolume([sale('pi_1', 128000), sale('pi_2', 940), sale('pi_3', 7700, 'EUR'), sale('pi_4', 100, 'JPY'), own])
+  const attest = (...transactionIds: unknown[]) => volume.attest({ email: 'Sam+jobs@example.com', transactionIds })
+  await assert.rejects(attest('pi_1', 'pi_own'), { code: 'NOT_THE_PAYEE' })
+  await assert.rejects(attest('pi_1', 'pi_4'), { code: 'CURRENCY_NOT_SUPPORTED' })
+  await assert.rejects(attest('pi_1', 'pi_unknown'), { code: 'TRANSACTION_NOT_FOUND' })
+  await assert.rejects(attest(), { code: 'INVALID_REQUEST' })
+  await assert.rejects(attest(...Array(501).fill('pi_1')), { code: 'INVALID_REQUEST' })
+  assert.equal(relayed.length, 0, 'a refused request reports nothing')
+
+  const signed = await attest('pi_1', ' pi_1 ', 'pi_2', 'pi_3')
+  assert.equal(relayed.length, 3)
+  assert.deepEqual(signed.map(({ currency, amount, weiPerUnit }) => [currency, amount, weiPerUnit]), [
+    ['0x555344', '100900', '10'], ['0x455552', '8000', '11'],
+  ])
+  const { signature, ...json } = signed[0]!
+  assert.equal(json.emailId, hashEmail('sam@example.com'))
+  const message: VolumeStatement = {
+    ...json, amount: BigInt(json.amount), weiPerUnit: BigInt(json.weiPerUnit), expiresAt: BigInt(json.expiresAt),
+  }
+  const lifetime = Number(message.expiresAt) - Date.now() / 1000
+  assert.ok(lifetime > 3500 && lifetime <= 3600)
+  assert.ok(await verifyTypedData({
+    address: signer.address, domain: attestationDomain(chainId, contract), types: attestationTypes,
+    primaryType: 'VolumeStatement', message, signature,
+  }))
+})
+
+test('the volume service does not start with a currency that has no score', () => {
+  const { reports } = setupReports()
+  assert.throws(() => new VolumeService({ signer, chainId, contract, reports, weiPerUnit: { JPY: 1n } }), {
+    message: 'The score has no unit for sales in JPY',
+  })
 })

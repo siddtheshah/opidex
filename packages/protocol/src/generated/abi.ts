@@ -21,6 +21,11 @@ export const opidexAbi = [
         "internalType": "bytes32",
         "name": "environmentSalt",
         "type": "bytes32"
+      },
+      {
+        "internalType": "uint16",
+        "name": "volumeFeeBps_",
+        "type": "uint16"
       }
     ],
     "stateMutability": "nonpayable",
@@ -123,6 +128,16 @@ export const opidexAbi = [
   },
   {
     "inputs": [],
+    "name": "InvalidVolume",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "InvalidVolumeFee",
+    "type": "error"
+  },
+  {
+    "inputs": [],
     "name": "NotRegistered",
     "type": "error"
   },
@@ -169,12 +184,27 @@ export const opidexAbi = [
   },
   {
     "inputs": [],
+    "name": "VolumeNotHigher",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "VolumeStatementExpired",
+    "type": "error"
+  },
+  {
+    "inputs": [],
     "name": "WrongClaimNumber",
     "type": "error"
   },
   {
     "inputs": [],
     "name": "WrongEmailOwner",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "WrongFee",
     "type": "error"
   },
   {
@@ -363,6 +393,62 @@ export const opidexAbi = [
     ],
     "name": "TransactionReported",
     "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "bytes32",
+        "name": "emailId",
+        "type": "bytes32"
+      },
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "owner",
+        "type": "address"
+      },
+      {
+        "indexed": false,
+        "internalType": "bytes3",
+        "name": "currency",
+        "type": "bytes3"
+      },
+      {
+        "indexed": false,
+        "internalType": "enum Opidex.ProofType",
+        "name": "proofType",
+        "type": "uint8"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint256",
+        "name": "volume",
+        "type": "uint256"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint256",
+        "name": "fee",
+        "type": "uint256"
+      }
+    ],
+    "name": "VolumeCounted",
+    "type": "event"
+  },
+  {
+    "inputs": [],
+    "name": "BURN_ADDRESS",
+    "outputs": [
+      {
+        "internalType": "address",
+        "name": "",
+        "type": "address"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
   },
   {
     "inputs": [],
@@ -813,6 +899,84 @@ export const opidexAbi = [
   {
     "inputs": [
       {
+        "internalType": "uint256",
+        "name": "offset",
+        "type": "uint256"
+      },
+      {
+        "internalType": "uint256",
+        "name": "limit",
+        "type": "uint256"
+      }
+    ],
+    "name": "listProfiles",
+    "outputs": [
+      {
+        "components": [
+          {
+            "internalType": "bytes32",
+            "name": "id",
+            "type": "bytes32"
+          },
+          {
+            "internalType": "enum Opidex.ProfileKind",
+            "name": "kind",
+            "type": "uint8"
+          },
+          {
+            "internalType": "string",
+            "name": "name",
+            "type": "string"
+          },
+          {
+            "internalType": "address",
+            "name": "holder",
+            "type": "address"
+          },
+          {
+            "components": [
+              {
+                "internalType": "bytes3",
+                "name": "currency",
+                "type": "bytes3"
+              },
+              {
+                "internalType": "enum Opidex.ProofType",
+                "name": "proofType",
+                "type": "uint8"
+              },
+              {
+                "internalType": "uint64",
+                "name": "reviewCount",
+                "type": "uint64"
+              },
+              {
+                "internalType": "uint160",
+                "name": "reviewed",
+                "type": "uint160"
+              },
+              {
+                "internalType": "uint256",
+                "name": "volume",
+                "type": "uint256"
+              }
+            ],
+            "internalType": "struct Opidex.Total[]",
+            "name": "totals",
+            "type": "tuple[]"
+          }
+        ],
+        "internalType": "struct Opidex.IndexedProfile[]",
+        "name": "page",
+        "type": "tuple[]"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
         "internalType": "bytes32",
         "name": "entityId",
         "type": "bytes32"
@@ -930,6 +1094,69 @@ export const opidexAbi = [
   {
     "inputs": [
       {
+        "components": [
+          {
+            "internalType": "bytes32",
+            "name": "emailId",
+            "type": "bytes32"
+          },
+          {
+            "internalType": "bytes3",
+            "name": "currency",
+            "type": "bytes3"
+          },
+          {
+            "internalType": "enum Opidex.ProofType",
+            "name": "proofType",
+            "type": "uint8"
+          },
+          {
+            "internalType": "uint128",
+            "name": "amount",
+            "type": "uint128"
+          },
+          {
+            "internalType": "uint128",
+            "name": "weiPerUnit",
+            "type": "uint128"
+          },
+          {
+            "internalType": "uint64",
+            "name": "expiresAt",
+            "type": "uint64"
+          }
+        ],
+        "internalType": "struct Opidex.VolumeStatement",
+        "name": "statement",
+        "type": "tuple"
+      },
+      {
+        "internalType": "bytes",
+        "name": "signature",
+        "type": "bytes"
+      }
+    ],
+    "name": "payForVolume",
+    "outputs": [],
+    "stateMutability": "payable",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "profileCount",
+    "outputs": [
+      {
+        "internalType": "uint256",
+        "name": "",
+        "type": "uint256"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
         "internalType": "string",
         "name": "handle",
         "type": "string"
@@ -1003,30 +1230,6 @@ export const opidexAbi = [
     "name": "reportTransaction",
     "outputs": [],
     "stateMutability": "nonpayable",
-    "type": "function"
-  },
-  {
-    "inputs": [
-      {
-        "internalType": "bytes32",
-        "name": "entityId",
-        "type": "bytes32"
-      },
-      {
-        "internalType": "bytes3",
-        "name": "currency",
-        "type": "bytes3"
-      }
-    ],
-    "name": "reviewedVolume",
-    "outputs": [
-      {
-        "internalType": "uint256",
-        "name": "amount",
-        "type": "uint256"
-      }
-    ],
-    "stateMutability": "view",
     "type": "function"
   },
   {
@@ -1108,6 +1311,70 @@ export const opidexAbi = [
         "internalType": "bool",
         "name": "used",
         "type": "bool"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "components": [
+          {
+            "internalType": "bytes32",
+            "name": "emailId",
+            "type": "bytes32"
+          },
+          {
+            "internalType": "bytes3",
+            "name": "currency",
+            "type": "bytes3"
+          },
+          {
+            "internalType": "enum Opidex.ProofType",
+            "name": "proofType",
+            "type": "uint8"
+          },
+          {
+            "internalType": "uint128",
+            "name": "amount",
+            "type": "uint128"
+          },
+          {
+            "internalType": "uint128",
+            "name": "weiPerUnit",
+            "type": "uint128"
+          },
+          {
+            "internalType": "uint64",
+            "name": "expiresAt",
+            "type": "uint64"
+          }
+        ],
+        "internalType": "struct Opidex.VolumeStatement",
+        "name": "statement",
+        "type": "tuple"
+      }
+    ],
+    "name": "volumeFee",
+    "outputs": [
+      {
+        "internalType": "uint256",
+        "name": "",
+        "type": "uint256"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "volumeFeeBps",
+    "outputs": [
+      {
+        "internalType": "uint16",
+        "name": "",
+        "type": "uint16"
       }
     ],
     "stateMutability": "view",

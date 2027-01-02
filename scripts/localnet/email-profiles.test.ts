@@ -12,7 +12,7 @@ import { inspect } from 'node:util'
 import { ChainRelay } from '@opidex/attestor'
 import { EmailProver } from '@opidex/email-proof'
 import { loadProvingPoints } from '@opidex/email-proof/points'
-import { opidexAbi, type EmailClaimDraft } from '@opidex/protocol'
+import { opidexAbi, type EmailClaimDraft, type ProfileTotal } from '@opidex/protocol'
 import { BaseError, ContractFunctionRevertedError, createPublicClient, createTestClient, decodeFunctionData, http, publicActions, type Address, type Hex } from 'viem'
 import { claimLocally, sendClaim } from './claim.ts'
 import { freePort, startLocalnet, type Localnet } from './stack.ts'
@@ -218,6 +218,11 @@ test('a one-sided review creates an unclaimed profile, and claiming the profile 
   const { arweaveTxId } = await client.submitEmailReview({ ...review, transactionId: 'pi_mock_sam_001' })
   const { emailId, profile } = await client.lookUpEmail(sam)
   assert.deepEqual([profile?.claim, profile?.reviewCount], [null, 1])
+  // One profile per page, so that this covers several pages.
+  const index = async () =>
+    (await client.listProfiles(1)).map(({ id, name, reviewCount, totals }) => [name ?? id, reviewCount, amountsOf(totals)])
+  const amountsOf = (totals: ProfileTotal[]) => totals.map(({ reviewed, volume, currency }) => `${reviewed}/${volume} ${currency}`).join()
+  assert.deepEqual(await index(), [[emailId, 1, '40000/0 USD']])
   const stored = await (await fetch(`${deployment.arweaveUrl}/${arweaveTxId}`)).text()
   assert.ok(!stored.includes('sam'))
 
@@ -242,6 +247,30 @@ test('a one-sided review creates an unclaimed profile, and claiming the profile 
   await client.releaseEmail(jordan, held[0]!)
   assert.deepEqual(await profileOf(jordan), { reviewCount: 2, emails: [] })
   assert.deepEqual(await authors(jordan), ['casey', 'taylor'])
+  // The email itself is listed only while nobody holds it.
+  const both = [['jordan', 2, '60000/0 USD'], ['taylor', 2, '60000/0 USD']]
+  assert.deepEqual(await index(), both)
+  await client.releaseEmail(taylor, emailId)
+  assert.deepEqual(await index(), [[emailId, 2, '60000/0 USD'], ...both])
+  assert.equal((await client.listProfiles())[1]?.id, jordan)
+  await claimEmail(taylor, sam)
+  assert.deepEqual(await index(), both)
+
+  // Taylor pays to count all sales of that email, which reports the one without a complaint. Jordan gets nothing from it.
+  const sales = ['pi_mock_sam_001', 'pi_mock_sam_002', 'pi_mock_sam_003', 'pi_mock_sam_003']
+  const reported = (await client.listReports()).length
+  await assert.rejects(client.quoteVolume('alex@example.com', ['pi_mock_sam_001']), { code: 'NOT_THE_PAYEE' })
+  await assert.rejects(client.quoteVolume(sam, ['pi_mock_sam_003', 'pi_invented']), { code: 'TRANSACTION_NOT_FOUND' })
+  assert.equal((await client.listReports()).length, reported, 'a refused request must not report payments')
+  const [quote, ...others] = await client.quoteVolume(sam, sales)
+  assert.equal(others.length, 0)
+  // $1,500 at 5% is $75, which is 0.03 ETH at the localnet price.
+  assert.deepEqual([quote?.amount, quote?.currency, quote?.fee], [150000n, 'USD', 30_000_000_000_000_000n])
+  assert.equal((await client.listReports()).length, reported + 1)
+  await assert.rejects(client.payForVolume(jordan, quote!), revertsWith('WrongEmailOwner'))
+  await client.payForVolume(taylor, quote!)
+  assert.deepEqual(await index(), [both[0], ['taylor', 2, '60000/150000 USD']])
+  assert.deepEqual(await client.quoteVolume(sam, sales), [], 'nothing is left to count')
 })
 
 test('a report leads to the profiles that hold its emails now', async () => {

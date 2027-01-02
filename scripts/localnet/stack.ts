@@ -12,6 +12,7 @@ import {
   EmailProfileService,
   MockPaymentSource,
   ReportService,
+  VolumeService,
   type Merchant,
   type SourceTransaction,
 } from '@opidex/attestor'
@@ -24,6 +25,10 @@ import { createMailServer, LocalMail, type Mailbox } from './mail.ts'
 import { startAnvil, startArlocal, type RunningNode } from './processes.ts'
 
 const FIXTURES = new URL('../../fixtures/localnet/transactions.json', import.meta.url)
+/** A placeholder of 5%, in hundredths of a percent. The real rate is not decided. */
+const VOLUME_FEE_BPS = 500
+/** Made-up prices of one cent, as if 1 ETH cost $2,500. */
+const WEI_PER_UNIT = { USD: 4_000_000_000_000n, EUR: 4_400_000_000_000n }
 const MAILBOXES = new URL('../../fixtures/localnet/mailboxes.json', import.meta.url)
 
 export interface Localnet {
@@ -92,7 +97,7 @@ export async function startLocalnet(options: LocalnetOptions): Promise<Localnet>
     const mail = await LocalMail.start(mailboxes)
     const signingKeys = [...mail.signingKeys, ...(options.signingKeys ?? [])]
     const [emailVerifier, keyRoot] = await Promise.all([deployEmailVerifier(deploy), keyRegistryRoot(signingKeys)])
-    const contractAddress = await deploy(compileOpidex(), [signer.address, emailVerifier, keyRoot, environment])
+    const contractAddress = await deploy(compileOpidex(), [signer.address, emailVerifier, keyRoot, environment, VOLUME_FEE_BPS])
 
     const deployment: Deployment = {
       chainId: await publicClient.getChainId(),
@@ -125,6 +130,9 @@ export async function startLocalnet(options: LocalnetOptions): Promise<Localnet>
       source,
       store: await ArweaveStore.forArlocal(arlocal.url),
     })
+    const volume = new VolumeService({
+      signer, chainId: deployment.chainId, contract: contractAddress, reports, weiPerUnit: WEI_PER_UNIT,
+    })
     const emails = new EmailProfileService({
       signer,
       chainId: deployment.chainId,
@@ -145,7 +153,7 @@ export async function startLocalnet(options: LocalnetOptions): Promise<Localnet>
       return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
     }
     const mailUrl = await listen(createMailServer(mail), options.mailPort)
-    const attestorUrl = await listen(createAttestorServer(service, emails, reports, deployment), options.attestorPort)
+    const attestorUrl = await listen(createAttestorServer(service, emails, reports, volume, deployment), options.attestorPort)
 
     const client = await OpidexClient.connect(attestorUrl)
     for (const merchant of merchants.slice(0, 2)) {

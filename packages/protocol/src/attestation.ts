@@ -36,6 +36,26 @@ export interface AttestedEntity {
   signature: Hex
 }
 
+/** What the attestor signs about the sales of an email, in one currency. The contract counts them once the fee is paid. */
+export interface VolumeStatement {
+  emailId: Hex
+  currency: Hex
+  proofType: ProofType
+  /** Rounded payments in minor units, added up. Covers every sale that the seller wants to count so far. */
+  amount: bigint
+  /** The price of one minor unit, which turns the fee into the chain's own currency. */
+  weiPerUnit: bigint
+  expiresAt: bigint
+}
+
+/** JSON form of a statement, with decimal strings. */
+export interface SignedVolumeJson extends Omit<VolumeStatement, 'amount' | 'weiPerUnit' | 'expiresAt'> {
+  amount: string
+  weiPerUnit: string
+  expiresAt: string
+  signature: Hex
+}
+
 export const attestationTypes = {
   EntityProfile: [
     { name: 'entityId', type: 'bytes32' },
@@ -45,6 +65,14 @@ export const attestationTypes = {
   EmailBinding: [
     { name: 'emailId', type: 'bytes32' },
     { name: 'blindedEmail', type: 'bytes32' },
+  ],
+  VolumeStatement: [
+    { name: 'emailId', type: 'bytes32' },
+    { name: 'currency', type: 'bytes3' },
+    { name: 'proofType', type: 'uint8' },
+    { name: 'amount', type: 'uint128' },
+    { name: 'weiPerUnit', type: 'uint128' },
+    { name: 'expiresAt', type: 'uint64' },
   ],
 } as const
 

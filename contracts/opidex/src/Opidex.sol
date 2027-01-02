@@ -14,8 +14,8 @@ interface IEmailVerifier {
 /// @notice Records negative reviews backed by an attested payment. One payment allows one review.
 /// @dev There is no owner, pause, upgrade, edit or delete path. The attestor is fixed at deployment.
 ///      The attestor vouches for payments and merchant names, and says which blinded email belongs to which email
-///      profile. It also signs reports of payments and the tickets to review them. It cannot write or remove reviews. The email verifier and its
-///      signing keys are fixed at deployment too.
+///      profile. It also signs reports of payments, the tickets to review them, and sales volumes. It cannot write or remove
+///      reviews. The email verifier, its signing keys and the fee on volume are fixed at deployment too.
 contract Opidex is EIP712 {
     enum ProofType {
         None,
@@ -99,9 +99,51 @@ contract Opidex is EIP712 {
         uint64 linkExpiresAt;
     }
 
+    /// @notice The reviews and the sales volume of a profile in one currency and with one kind of proof.
+    /// @dev Both amounts add up rounded payments in minor units, so `reviewed` compared with `volume` is the share of sales
+    ///      that got a complaint. `volume` holds only what a fee was paid on. There is no score, so that the formula can
+    ///      change. Currencies, and mocked and real payments, are never added together.
+    struct Total {
+        bytes3 currency;
+        ProofType proofType;
+        uint64 reviewCount;
+        uint160 reviewed;
+        uint256 volume;
+    }
+
+    /// @notice What the attestor signs about the sales of an email: all of them that the seller wants to count so far.
+    /// @dev `amount` adds up rounded payments in minor units. `weiPerUnit` is the price of one minor unit for the fee.
+    struct VolumeStatement {
+        bytes32 emailId;
+        bytes3 currency;
+        ProofType proofType;
+        uint128 amount;
+        uint128 weiPerUnit;
+        uint64 expiresAt;
+    }
+
+    enum ProfileKind {
+        Business,
+        Email,
+        Registered
+    }
+
+    /// @notice A profile with reviews or paid volume, as returned by `listProfiles`.
+    /// @dev `id` is the owner's address for a registered profile. `name` is the name of a business or the handle of a
+    ///      registered profile. `holder` is the registered profile that holds an email now, and counts its totals too.
+    struct IndexedProfile {
+        bytes32 id;
+        ProfileKind kind;
+        string name;
+        address holder;
+        Total[] totals;
+    }
+
+    /// @dev `totalsWhenLeft` are the email's totals when the owner last lost it, in the same order as the email's own. Only
+    ///      the reviews in them still count for the owner.
     struct Holding {
         bool known;
-        uint64 reviewsWhenLeft;
+        Total[] totalsWhenLeft;
     }
 
     bytes32 private constant TICKET_TYPEHASH = keccak256(
@@ -109,6 +151,9 @@ contract Opidex is EIP712 {
     );
     bytes32 private constant ENTITY_TYPEHASH = keccak256("EntityProfile(bytes32 entityId,string name)");
     bytes32 private constant EMAIL_PROFILE_TYPEHASH = keccak256("EmailProfile(bytes32 emailId)");
+    bytes32 private constant VOLUME_TYPEHASH = keccak256(
+        "VolumeStatement(bytes32 emailId,bytes3 currency,uint8 proofType,uint128 amount,uint128 weiPerUnit,uint64 expiresAt)"
+    );
     bytes32 private constant REPORT_TYPEHASH =
         keccak256("TransactionReport(bytes32 reportId,uint32 deadlineWeek,bool mocked,bytes sealedReport)");
     bytes32 private constant EMAIL_BINDING_TYPEHASH = keccak256("EmailBinding(bytes32 emailId,bytes32 blindedEmail)");
@@ -116,10 +161,15 @@ contract Opidex is EIP712 {
     /// @notice The length of every sealed report, so that its size says nothing about the payment.
     uint256 public constant SEALED_REPORT_BYTES = 336;
 
+    /// @notice Where volume fees go. Nobody can spend them, so nobody gains from accepting fake volume.
+    address public constant BURN_ADDRESS = 0x000000000000000000000000000000000000dEaD;
+
     /// @notice How long a claimed email stays linked before its owner must prove control again.
     uint64 public constant EMAIL_LINK_LIFETIME = 365 days;
 
     address public immutable attestor;
+    /// @notice The fee on volume, in hundredths of a percent. The same for everyone.
+    uint16 public immutable volumeFeeBps;
     IEmailVerifier public immutable emailVerifier;
     /// @notice Root of a tree with the signing key of each mail domain. The proof shows that one of them was used, not which.
     bytes32 public immutable emailKeyRoot;
@@ -129,8 +179,11 @@ contract Opidex is EIP712 {
     mapping(address owner => string handle) public handleOf;
     mapping(bytes32 handleHash => address owner) private _ownerByHandle;
     mapping(bytes32 ticketId => bool used) public ticketUsed;
-    /// @notice Sum of the rounded amounts of all reviews, in minor units. Currencies are never added together.
-    mapping(bytes32 entityId => mapping(bytes3 currency => uint256 amount)) public reviewedVolume;
+    /// @dev Every profile with a review or paid volume. The first review adds a profile, so nobody can stay out.
+    bytes32[] private _indexedIds;
+    /// @dev Keyed by business, by email, and by the owner of a registered profile. Entries are never removed, and only the
+    ///      volume of an owner can fall, when they lose an email.
+    mapping(bytes32 profileId => Total[]) private _totals;
 
     /// @notice When reviews of a reported payment close: at `week * 7 days` after 1970. Zero if not reported.
     mapping(bytes32 reportId => uint32 week) public reportDeadlineWeek;
@@ -153,6 +206,9 @@ contract Opidex is EIP712 {
         bytes32 reportId,
         bytes32 arweaveTxId,
         bytes32 contentHash
+    );
+    event VolumeCounted(
+        bytes32 indexed emailId, address indexed owner, bytes3 currency, ProofType proofType, uint256 volume, uint256 fee
     );
     event EmailProfileOpened(bytes32 indexed emailId);
     event EmailClaimed(bytes32 indexed emailId, address indexed owner, uint64 claimNumber, uint64 expiresAt);
@@ -188,12 +244,23 @@ contract Opidex is EIP712 {
     error WrongEmailOwner();
     error InvalidEnvironment();
     error InvalidReport();
+    error InvalidVolumeFee();
+    error InvalidVolume();
+    error VolumeStatementExpired();
+    error VolumeNotHigher();
+    error WrongFee();
     error AlreadyReported();
 
     /// @param environmentSalt The same on every chain of one environment, and different for localnet, testnets and production.
-    constructor(address attestor_, IEmailVerifier emailVerifier_, bytes32 emailKeyRoot_, bytes32 environmentSalt)
-        EIP712("Opidex", "1")
-    {
+    constructor(
+        address attestor_,
+        IEmailVerifier emailVerifier_,
+        bytes32 emailKeyRoot_,
+        bytes32 environmentSalt,
+        uint16 volumeFeeBps_
+    ) EIP712("Opidex", "1") {
+        if (volumeFeeBps_ == 0 || volumeFeeBps_ > 10_000) revert InvalidVolumeFee();
+        volumeFeeBps = volumeFeeBps_;
         if (attestor_ == address(0)) revert InvalidAttestor();
         if (address(emailVerifier_).code.length == 0 || emailKeyRoot_ == bytes32(0)) revert InvalidEmailVerifier();
         attestor = attestor_;
@@ -269,7 +336,10 @@ contract Opidex is EIP712 {
         if (link.owner != address(0) && !_isActive(link)) _endLink(ticket.payeeId);
 
         ticketUsed[ticket.id] = true;
-        reviewedVolume[ticket.payeeId][ticket.currency] += ticket.amount;
+        _addReviews(ticket.payeeId, ticket.currency, ticket.proofType, 1, ticket.amount);
+        if (link.owner != address(0)) {
+            _addReviews(_ownerId(link.owner), ticket.currency, ticket.proofType, 1, ticket.amount);
+        }
         _reviews[ticket.payeeId].push(
             Review({
                 ticketId: ticket.id,
@@ -348,7 +418,10 @@ contract Opidex is EIP712 {
         _requireEmailProof(claim.blindedEmail, code, proof);
 
         if (_profiles[claim.emailId].openedAt == 0) _openEmailProfile(claim.emailId);
-        if (link.owner != address(0) && link.owner != msg.sender) _endLink(claim.emailId);
+        if (link.owner != msg.sender) {
+            if (link.owner != address(0)) _endLink(claim.emailId);
+            _addEmailTotals(msg.sender, claim.emailId);
+        }
         Holding storage holding = _holdings[msg.sender][claim.emailId];
         if (!holding.known) {
             holding.known = true;
@@ -366,6 +439,43 @@ contract Opidex is EIP712 {
         if (link.owner != msg.sender) revert WrongEmailOwner();
         _endLink(emailId);
         emit EmailReleased(emailId, msg.sender);
+    }
+
+    /// @notice Counts the sales of an email towards the profile that holds it, for a fee on the part not counted yet.
+    /// @dev Reviews count without this, so a seller who does not pay has complaints and no volume to compare them with.
+    ///      The fee makes invented sales cost money that the seller cannot get back.
+    function payForVolume(VolumeStatement calldata statement, bytes calldata signature) external payable {
+        if (statement.proofType == ProofType.None || statement.weiPerUnit == 0) revert InvalidVolume();
+        // Every field is a static type, so encoding the struct matches the EIP-712 field encoding.
+        _requireAttested(keccak256(abi.encode(VOLUME_TYPEHASH, statement)), signature);
+        if (block.timestamp >= statement.expiresAt) revert VolumeStatementExpired();
+        if (!_holds(msg.sender, statement.emailId)) revert WrongEmailOwner();
+        uint256 fee = volumeFee(statement);
+        if (msg.value != fee) revert WrongFee();
+
+        Total storage own = _totalOf(statement.emailId, statement.currency, statement.proofType);
+        uint256 added = statement.amount - own.volume;
+        own.volume = statement.amount;
+        _totalOf(_ownerId(msg.sender), statement.currency, statement.proofType).volume += added;
+        emit VolumeCounted(
+            statement.emailId, msg.sender, statement.currency, statement.proofType, statement.amount, fee
+        );
+        (bool burned,) = BURN_ADDRESS.call{value: fee}("");
+        if (!burned) revert WrongFee();
+    }
+
+    /// @notice The exact fee in wei for a statement. It covers only what the email's volume rises by.
+    function volumeFee(VolumeStatement calldata statement) public view returns (uint256) {
+        uint256 counted;
+        Total[] storage totals = _totals[statement.emailId];
+        for (uint256 i = 0; i < totals.length; ++i) {
+            if (totals[i].currency == statement.currency && totals[i].proofType == statement.proofType) {
+                counted = totals[i].volume;
+            }
+        }
+        if (statement.amount <= counted) revert VolumeNotHigher();
+        // Rounded up, so that no volume is free.
+        return ((statement.amount - counted) * statement.weiPerUnit * volumeFeeBps + 9_999) / 10_000;
     }
 
     /// @notice Returns an email profile. `openedAt` is zero when no profile exists.
@@ -406,7 +516,7 @@ contract Opidex is EIP712 {
                 // An expired link that has not been ended has had no review since it expired.
                 reviewCount: link.owner == owner
                     ? uint64(_reviews[emailId].length)
-                    : _holdings[owner][emailId].reviewsWhenLeft,
+                    : _reviewCount(_holdings[owner][emailId].totalsWhenLeft),
                 linkExpiresAt: link.owner == owner && _isActive(link) ? link.expiresAt : 0
             });
         }
@@ -437,6 +547,83 @@ contract Opidex is EIP712 {
         }
     }
 
+    /// @notice The number of profiles that `listProfiles` covers.
+    function profileCount() external view returns (uint256) {
+        return _indexedIds.length;
+    }
+
+    /// @notice Lists every profile that has a review or paid volume, with its totals, in the order of their first ones.
+    /// @dev Read all pages at the same block. To show each profile once, leave out emails that have a `holder`.
+    function listProfiles(uint256 offset, uint256 limit) external view returns (IndexedProfile[] memory page) {
+        uint256 size = _pageSize(_indexedIds.length, offset, limit);
+        page = new IndexedProfile[](size);
+        for (uint256 i = 0; i < size; ++i) {
+            bytes32 id = _indexedIds[offset + i];
+            IndexedProfile memory item = page[i];
+            item.id = id;
+            item.totals = _totals[id];
+            Profile storage profile = _profiles[id];
+            if (profile.openedAt == 0) {
+                item.kind = ProfileKind.Registered;
+                item.name = handleOf[address(uint160(uint256(id)))];
+                continue;
+            }
+            item.name = profile.name;
+            if (bytes(item.name).length != 0) continue;
+            item.kind = ProfileKind.Email;
+            EmailLink storage link = _emailLinks[id];
+            if (_isActive(link)) item.holder = link.owner;
+        }
+    }
+
+    /// @dev The ID of a registered profile. Other IDs are hashes, so they never look like an address.
+    function _ownerId(address owner) private pure returns (bytes32) {
+        return bytes32(uint256(uint160(owner)));
+    }
+
+    /// @dev Finds or adds an entry, and adds the profile to the index with its first one. The number of entries is limited
+    ///      by that of currencies.
+    function _totalOf(bytes32 profileId, bytes3 currency, ProofType proofType) private returns (Total storage total) {
+        Total[] storage totals = _totals[profileId];
+        uint256 length = totals.length;
+        for (uint256 i = 0; i < length; ++i) {
+            total = totals[i];
+            if (total.currency == currency && total.proofType == proofType) return total;
+        }
+        if (length == 0) _indexedIds.push(profileId);
+        total = totals.push();
+        total.currency = currency;
+        total.proofType = proofType;
+    }
+
+    function _addReviews(bytes32 profileId, bytes3 currency, ProofType proofType, uint64 count, uint160 amount) private {
+        Total storage total = _totalOf(profileId, currency, proofType);
+        total.reviewCount += count;
+        total.reviewed += amount;
+    }
+
+    /// @dev Adds an email's totals to a new owner's, except the reviews that count since they last held it.
+    function _addEmailTotals(address owner, bytes32 emailId) private {
+        Total[] storage totals = _totals[emailId];
+        Total[] storage counted = _holdings[owner][emailId].totalsWhenLeft;
+        for (uint256 i = 0; i < totals.length; ++i) {
+            Total memory added = totals[i];
+            if (i < counted.length) {
+                added.reviewCount -= counted[i].reviewCount;
+                added.reviewed -= counted[i].reviewed;
+            }
+            if (added.reviewCount == 0 && added.volume == 0) continue;
+            _addReviews(_ownerId(owner), added.currency, added.proofType, added.reviewCount, added.reviewed);
+            if (added.volume != 0) _totalOf(_ownerId(owner), added.currency, added.proofType).volume += added.volume;
+        }
+    }
+
+    function _reviewCount(Total[] storage totals) private view returns (uint64 count) {
+        for (uint256 i = 0; i < totals.length; ++i) {
+            count += totals[i].reviewCount;
+        }
+    }
+
     function _openEmailProfile(bytes32 emailId) private {
         if (emailId == bytes32(0)) revert InvalidEmailProfile();
         _profiles[emailId].openedAt = uint64(block.timestamp);
@@ -458,10 +645,17 @@ contract Opidex is EIP712 {
         }
     }
 
-    /// @dev Fixes how many reviews the last owner keeps. The claim number stays, so an old email cannot be used again.
+    /// @dev Fixes which reviews the last owner keeps, and takes the email's volume off them. Otherwise one fee would count
+    ///      for every profile that the email passes through. The claim number stays, so an old email cannot be used again.
     function _endLink(bytes32 emailId) private {
         EmailLink storage link = _emailLinks[emailId];
-        _holdings[link.owner][emailId].reviewsWhenLeft = uint64(_reviews[emailId].length);
+        _holdings[link.owner][emailId].totalsWhenLeft = _totals[emailId];
+        Total[] storage totals = _totals[emailId];
+        for (uint256 i = 0; i < totals.length; ++i) {
+            Total storage total = totals[i];
+            if (total.volume == 0) continue;
+            _totalOf(_ownerId(link.owner), total.currency, total.proofType).volume -= total.volume;
+        }
         link.owner = address(0);
         link.expiresAt = 0;
     }
