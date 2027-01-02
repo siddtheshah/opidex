@@ -1,8 +1,12 @@
 import {
+  BaseError,
+  ContractFunctionRevertedError,
   createPublicClient,
   createWalletClient,
+  getAddress,
   http,
   isAddressEqual,
+  slice,
   zeroAddress,
   type Address,
   type Hex,
@@ -16,6 +20,8 @@ import {
   type AttestedEntity,
   type ProofType,
   type SignedTicket,
+  type SignedVolumeJson,
+  type VolumeStatement,
 } from './attestation.ts'
 import {
   CLAIM_SUBJECT,
@@ -91,6 +97,43 @@ export interface ClaimedProfile extends Owner {
   emails: { id: Hex; reviewCount: number; expiresAt: number }[]
 }
 
+/** The kinds of profile, numbered as in the contract. */
+export const ProfileKind = { Business: 0, Email: 1, Registered: 2 } as const
+export type ProfileKind = (typeof ProfileKind)[keyof typeof ProfileKind]
+
+/** Reviews and sales of one profile in one currency and with one kind of proof. Amounts are rounded, in minor units. */
+export interface ProfileTotal {
+  currency: string
+  proofType: ProofType
+  reviewCount: number
+  /** What was paid in the payments with a review. */
+  reviewed: bigint
+  /** The sales that the seller paid a fee to count, with or without a review. */
+  volume: bigint
+}
+
+/** A profile with its totals, as the contract keeps them. */
+export interface ProfileTotals {
+  /** The address of a registered profile, or the ID of a business or an email. */
+  id: Hex
+  kind: ProfileKind
+  /** The name of a business or the handle of a registered profile. Emails are not public, so they have none. */
+  name: string | null
+  reviewCount: number
+  totals: ProfileTotal[]
+}
+
+/** The sales of an email in one currency, ready to be counted for `fee` in wei. */
+export interface VolumeQuote {
+  currency: string
+  proofType: ProofType
+  /** All sales counted after this, including those counted before. */
+  amount: bigint
+  fee: bigint
+  statement: VolumeStatement
+  signature: Hex
+}
+
 /** A claim that waits for its message. The claimant sends one with exactly this subject from the email account. */
 export interface EmailClaimDraft extends Omit<EmailBinding, 'emailId'> {
   subject: string
@@ -137,6 +180,8 @@ export interface ReportInput {
 }
 
 const PAGE_SIZE = 50
+/** Takes about 21 million gas. Nodes commonly allow 50 million for one read. */
+const INDEX_PAGE_SIZE = 1000
 const CONTENT_TIMEOUT_MS = 10_000
 const ATTESTOR_TIMEOUT_MS = 30_000
 
@@ -203,6 +248,27 @@ export class OpidexClient {
   async getEntity(entityId: Hex): Promise<EntitySummary | null> {
     const entity = await this.#public.readContract({ ...this.#contract, functionName: 'getEntity', args: [entityId] })
     return entity.openedAt === 0n ? null : toEntity(entity)
+  }
+
+  /**
+   * Lists every profile that has a review or paid volume, straight from the contract's index. An email that a registered
+   * profile holds is left out, because it counts in that profile's totals.
+   */
+  async listProfiles(pageSize = INDEX_PAGE_SIZE): Promise<ProfileTotals[]> {
+    // One block for all pages, so that a claim in between cannot count an email twice or not at all.
+    const blockNumber = await this.#public.getBlockNumber({ cacheTime: 0 })
+    const size = await this.#public.readContract({ ...this.#contract, functionName: 'profileCount', blockNumber })
+    const profiles: ProfileTotals[] = []
+    for (let offset = 0; offset < size; offset += pageSize) {
+      const page = await this.#public.readContract({
+        ...this.#contract,
+        functionName: 'listProfiles',
+        args: [BigInt(offset), BigInt(pageSize)],
+        blockNumber,
+      })
+      profiles.push(...page.filter(({ holder }) => holder === zeroAddress).map(toProfileTotals))
+    }
+    return profiles
   }
 
   /** Opens an unofficial profile for a merchant that the attestor recognizes. */
@@ -448,6 +514,42 @@ export class OpidexClient {
     )
   }
 
+  /**
+   * Works out what it costs to count sales of an email. It reports the payments that nobody has reported yet, and returns
+   * one quote for each currency with sales to add. Name every sale so far, because each statement replaces the last one.
+   */
+  async quoteVolume(email: string, transactionIds: readonly string[]): Promise<VolumeQuote[]> {
+    const signed = await this.#post<SignedVolumeJson[]>('/v1/volume', { email, transactionIds })
+    const quotes = signed.map(async ({ signature, ...json }): Promise<VolumeQuote | null> => {
+      const statement: VolumeStatement = {
+        ...json, amount: BigInt(json.amount), weiPerUnit: BigInt(json.weiPerUnit), expiresAt: BigInt(json.expiresAt),
+      }
+      try {
+        const fee = await this.#public.readContract({ ...this.#contract, functionName: 'volumeFee', args: [statement] })
+        const { currency, proofType, amount } = statement
+        return { currency: decodeCurrency(currency), proofType, amount, fee, statement, signature }
+      } catch (error) {
+        const revert = error instanceof BaseError && error.walk((cause) => cause instanceof ContractFunctionRevertedError)
+        if (revert instanceof ContractFunctionRevertedError && revert.data?.errorName === 'VolumeNotHigher') return null
+        throw error
+      }
+    })
+    return (await Promise.all(quotes)).filter((quote) => quote !== null)
+  }
+
+  /** Pays the fee of a quote, which is burned, and counts the sales for the profile that holds the email. */
+  async payForVolume(address: Address, { statement, signature, fee }: VolumeQuote): Promise<void> {
+    await this.#send(address, () =>
+      this.#public.simulateContract({
+        ...this.#contract,
+        account: address,
+        functionName: 'payForVolume',
+        args: [statement, signature],
+        value: fee,
+      }),
+    )
+  }
+
   /** Returns null when the address has no registered profile. */
   async getClaimedProfile(address: Address): Promise<ClaimedProfile | null> {
     const [handle, held] = await Promise.all([this.handleOf(address), this.#listHeldEmails(address)])
@@ -550,6 +652,25 @@ function toEntity(entity: { id: Hex; name: string; reviewCount: bigint }): Entit
     id: entity.id,
     name: entity.name,
     reviewCount: Number(entity.reviewCount),
+  }
+}
+
+function toProfileTotals(profile: {
+  id: Hex
+  kind: number
+  name: string
+  totals: readonly { currency: Hex; proofType: number; reviewCount: bigint; reviewed: bigint; volume: bigint }[]
+}): ProfileTotals {
+  const kind = profile.kind as ProfileKind
+  const totals = profile.totals.map(({ currency, proofType, reviewCount, ...amounts }) => ({
+    currency: decodeCurrency(currency), proofType: proofType as ProofType, reviewCount: Number(reviewCount), ...amounts,
+  }))
+  return {
+    id: kind === ProfileKind.Registered ? getAddress(slice(profile.id, 12)) : profile.id,
+    kind,
+    name: profile.name || null,
+    reviewCount: totals.reduce((sum, { reviewCount }) => sum + reviewCount, 0),
+    totals,
   }
 }
 

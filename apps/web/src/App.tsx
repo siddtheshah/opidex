@@ -1,10 +1,12 @@
-import { OpidexClient, type EntitySummary } from '@opidex/protocol'
+import { OpidexClient, ProfileKind, type ProfileTotals } from '@opidex/protocol'
 import { useCallback, useEffect, useState } from 'react'
 import type { Address } from 'viem'
 import { ProfilePanel } from './ProfilePanel.tsx'
 import { EmailProfiles } from './EmailProfiles.tsx'
 import { EntityProfile } from './EntityProfile.tsx'
-import { complaints, describeError } from './format.ts'
+import { describeError } from './format.ts'
+import { ProfileList } from './ProfileList.tsx'
+import { ReviewedProfile } from './ReviewedProfile.tsx'
 
 /** A local wallet. Its handle is null until its address registers a profile. */
 export interface Wallet {
@@ -16,7 +18,7 @@ export function App() {
   const [client, setClient] = useState<OpidexClient | null>(null)
   const [wallets, setWallets] = useState<Wallet[]>([])
   const [walletIndex, setWalletIndex] = useState(0)
-  const [entities, setEntities] = useState<EntitySummary[]>([])
+  const [profiles, setProfiles] = useState<ProfileTotals[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [refreshError, setRefreshError] = useState<string | null>(null)
@@ -25,12 +27,19 @@ export function App() {
   const refresh = useCallback(async (connected: OpidexClient) => {
     // The first local address deploys the contract, so it is not offered as a reviewer.
     const addresses = (await connected.localAddresses()).slice(1, 5)
-    const [loadedWallets, loadedEntities] = await Promise.all([
+    const [loadedWallets, entities, indexed] = await Promise.all([
       Promise.all(addresses.map(async (address) => ({ address, handle: await connected.handleOf(address) }))),
       connected.listEntities(),
+      connected.listProfiles(),
     ])
     setWallets(loadedWallets)
-    setEntities(loadedEntities)
+    // The index starts with a profile's first review or counted sale, so other businesses come from their own list.
+    const listed = new Set(indexed.map(({ id }) => id))
+    const others = entities.filter(({ id }) => !listed.has(id))
+    setProfiles([
+      ...indexed,
+      ...others.map(({ id, name }) => ({ id, name, kind: ProfileKind.Business, reviewCount: 0, totals: [] })),
+    ])
   }, [])
 
   useEffect(() => {
@@ -56,7 +65,7 @@ export function App() {
   const wallet = wallets[walletIndex]
   if (!client || !wallet) return <main className="notice">Connecting to localnet…</main>
 
-  const selected = entities.find((entity) => entity.id === selectedId)
+  const selected = profiles.find(({ id }) => id === selectedId)
   // Never rejects: a failed reload must not make a finished transaction look like it failed.
   const onChanged = () =>
     refresh(client).then(
@@ -88,11 +97,14 @@ export function App() {
           busy={busy}
           setBusy={setBusy}
         />
-        {selected ? (
+        <ProfileList profiles={profiles} busy={busy} hidden={!!selected} onSelect={setSelectedId} />
+        {selected && selected.kind !== ProfileKind.Business ? (
+          <ReviewedProfile key={`profile:${selected.id}`} client={client} profile={selected} onBack={() => setSelectedId(null)} busy={busy} />
+        ) : selected ? (
           <EntityProfile
             key={`${selected.id}:${wallet.address}`}
             client={client}
-            entity={selected}
+            profile={selected}
             wallet={wallet}
             onBack={() => setSelectedId(null)}
             onChanged={onChanged}
@@ -100,23 +112,7 @@ export function App() {
             setBusy={setBusy}
           />
         ) : (
-          <>
-            <section>
-              <h1>Businesses</h1>
-              <p className="muted">Every review is a complaint backed by a real payment. One payment, one review.</p>
-              <ul className="entities">
-                {entities.map((entity) => (
-                  <li key={entity.id}>
-                    <button disabled={busy} onClick={() => setSelectedId(entity.id)}>
-                      <strong>{entity.name}</strong>
-                      <span className="muted">{complaints(entity.reviewCount)} · volume undisclosed</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </section>
-            <EmailProfiles key={wallet.address} client={client} wallet={wallet} busy={busy} setBusy={setBusy} />
-          </>
+          <EmailProfiles key={`emails:${wallet.address}`} client={client} wallet={wallet} onChanged={onChanged} busy={busy} setBusy={setBusy} />
         )}
       </main>
     </>

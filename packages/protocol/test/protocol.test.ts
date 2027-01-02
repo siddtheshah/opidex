@@ -4,8 +4,11 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import test from 'node:test'
 import {
+  amountKindsOf,
+  amountsOf,
   arweaveIdFromHex,
   arweaveIdToHex,
+  complaintRate,
   deadlineOf,
   deadlineWeekFor,
   decodeCurrency,
@@ -19,10 +22,14 @@ import {
   parseReviewDocument,
   paidWeekOf,
   paymentKeyFor,
+  ProfileKind,
   ProofType,
   REVIEW_LIMITS,
   roundAmount,
   SEALED_REPORT_BYTES,
+  searchProfiles,
+  type ProfileTotals,
+  type ProfileSearch,
   sealReport,
   type ReportedPayment,
   type ReviewDocument,
@@ -152,4 +159,41 @@ test('reviews close 60 days after the payment, at the end of that week', () => {
     assert.ok(week < paidAt && paidAt <= week + 7 * day)
     assert.equal(new Date(week * 1000).getUTCDay(), 0)
   }
+})
+
+test('profiles are searched by complaint rate, without mixing currencies or mocked payments', () => {
+  const total = (reviewCount: number, reviewed: bigint, volume: bigint, currency = 'USD', proofType: ProofType = ProofType.StripeReceipt) =>
+    ({ reviewCount, reviewed, volume, currency, proofType })
+  const profile = (id: string, name: string | null, kind: ProfileKind, ...totals: ProfileTotals['totals']): ProfileTotals =>
+    ({ id: `0x${id}`, name, kind, totals, reviewCount: totals.reduce((sum, { reviewCount }) => sum + reviewCount, 0) })
+  const { Business, Email, Registered } = ProfileKind
+  const mocked = ProofType.MockTransaction
+  const profiles = [
+    // 3% of dollar sales. Euros and mocked dollars would change the rate if they were mixed in.
+    profile('1', 'Northwind Movers', Business, total(2, 300n, 10_000n), total(1, 9000n, 9000n, 'EUR')),
+    profile('2', null, Email, total(1, 500n, 0n)),
+    profile('3', 'north', Registered, total(3, 200n, 1000n), total(2, 7000n, 0n, 'USD', mocked)),
+    profile('4', 'Brightline', Business),
+    profile('5', 'small', Registered, total(0, 0n, 10n), total(0, 0n, 0n, 'CHF')),
+    profile('6', 'large', Registered, total(0, 0n, 90_000n)),
+    profile('7', 'hidden', Registered, total(1, 900n, 0n)),
+  ]
+  const amounts = { currency: 'USD', mocked: false }
+  const find = (search: Partial<ProfileSearch>) =>
+    searchProfiles(profiles, { order: 'lowest rate', amounts, ...search }).map(({ id }) => id.slice(2)).join('')
+  // Without counted sales, any complaint is the worst rate. Without complaints either, a profile comes last both ways.
+  assert.equal(find({}), '6513724')
+  assert.equal(find({ order: 'highest rate' }), '7231654')
+  assert.equal(find({ maxRate: 0.05 }), '651')
+  assert.equal(find({ amounts: { currency: 'EUR', mocked: false }, maxRate: 1 }), '1')
+  assert.equal(find({ amounts: { currency: 'USD', mocked: true }, maxRate: Infinity }), '3')
+  assert.equal(find({ order: 'most' }), '3127456')
+  assert.equal(find({ order: 'fewest' }), '4562713')
+  assert.equal(find({ text: ' NORTH ' }), '13')
+  assert.equal(find({ text: '@north' }), '3')
+  assert.equal(find({ text: 'null' }), '')
+  assert.equal(find({ kind: Business }), '14')
+  assert.equal(find({ minReviews: 1, maxReviews: 3 }), '172')
+  assert.equal(complaintRate(amountsOf(profiles[0]!, amounts)), 0.03)
+  assert.deepEqual(amountKindsOf(profiles), [{ currency: 'EUR', mocked: false }, amounts, { currency: 'USD', mocked: true }])
 })

@@ -3,6 +3,7 @@ import { AttestorError, type AttestorErrorCode, type Deployment } from '@opidex/
 import type { EmailProfileService } from './email-service.ts'
 import type { ReportService } from './report-service.ts'
 import type { AttestorService } from './service.ts'
+import type { VolumeService } from './volume-service.ts'
 
 const MAX_BODY_BYTES = 64 * 1024
 
@@ -10,6 +11,7 @@ export function createAttestorServer(
   service: AttestorService,
   emails: EmailProfileService,
   reports: ReportService,
+  volume: VolumeService,
   deployment: Deployment,
 ): Server {
   const routes: Record<string, (body: unknown) => Promise<unknown>> = {
@@ -18,6 +20,7 @@ export function createAttestorServer(
     '/v1/reviews': (body) => service.storeReview(body),
     '/v1/reports': (body) => reports.report(body),
     '/v1/reports/current': (body) => reports.currentReport(body),
+    '/v1/volume': (body) => volume.attest(body),
     '/v1/emails/lookup': (body) => emails.lookUp(body),
     '/v1/emails/open': (body) => emails.open(body),
     '/v1/emails/bind': (body) => emails.bind(body),

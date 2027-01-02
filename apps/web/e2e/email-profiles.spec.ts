@@ -108,11 +108,36 @@ test('a complaint about an email account creates its unclaimed profile', async (
   await page.getByRole('button', { name: 'Publish permanently' }).click()
   await expect(page.getByRole('status')).toHaveText('Your complaint is published.')
   await expect(profile).toContainText('Unclaimed · 1 complaint')
+  const listed = page.getByRole('region', { name: 'Search profiles' }).getByRole('listitem')
+  await expect(listed.filter({ hasText: 'Email profile' })).toContainText('1 complaint · about $400 in complaints (mocked), no counted sales')
 
   await claim(page, 'mock-sam')
   await claimed(page)
   await expect(profile).toContainText('Claimed by @taylor · 1 complaint')
   await expect(page.getByRole('article').filter({ hasText: 'Fence never built' })).toContainText('@taylor · paid about $400 in the week of')
+
+  // The profile now stands in the list for its email, and opens with the same complaints.
+  await expect(listed.filter({ hasText: 'Email profile' })).toHaveCount(0)
+  await listed.filter({ hasText: '@taylor' }).getByRole('button').click()
+  await expect(page.getByText('Registered profile · 1 complaint')).toBeVisible()
+  await expect(page.getByRole('article')).toContainText('Fence never built')
+  await page.getByRole('button', { name: 'All profiles' }).click()
+
+  // Paying the fee on all sales puts the complaint in proportion.
+  await find('sam@example.com')
+  await page.getByLabel('Transaction IDs of all your sales so far').fill('pi_mock_sam_001, pi_mock_sam_002\npi_mock_sam_003')
+  await page.getByRole('button', { name: 'Work out the fee' }).click()
+  await expect(profile).toContainText('About $1,500 in sales (mocked), for a fee of 0.03 ETH')
+  await page.getByRole('button', { name: 'Pay and count' }).click()
+  await expect(page.getByRole('status')).toHaveText('These sales now count towards your complaint rate.')
+  const taylor = listed.filter({ hasText: '@taylor' })
+  await expect(taylor).toContainText('1 complaint · 26.7% complaint rate: about $400 of $1,500 in sales (mocked)')
+  await expect(listed.first()).toContainText('@taylor')
+  await page.getByRole('combobox', { name: 'Complaint rate', exact: true }).selectOption('5% or less')
+  await expect(listed).toHaveCount(0)
+  await page.getByRole('combobox', { name: 'Complaint rate', exact: true }).selectOption('30% or less')
+  await expect(listed).toHaveCount(1)
+  await page.getByRole('combobox', { name: 'Complaint rate', exact: true }).selectOption('Any rate')
 
   // Another email of the same profile leads to the same complaints.
   await find('hello@northwind.example')

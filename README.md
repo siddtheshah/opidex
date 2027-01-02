@@ -61,6 +61,12 @@ The chain stores a keyed hash instead of the email. It shows which registered pr
 
 On localnet, a small mail server plays the part of the mail providers. Try `alex@example.com` with the mailbox password `mock-alex`. The signatures and proofs are real. To claim a profile with a message from a real Gmail account, see [Test with a real mailbox](INSTALL.md#test-with-a-real-mailbox). Other real providers do not work yet. See [ADR 0010](contracts/opidex/adrs/0010-email-proofs.md).
 
+## Search and complaint rate
+
+The contract keeps a list of every reviewed profile with its totals, and the page reads it directly, without a server. Readers search by name, filter and sort.
+
+Profiles are ranked by **complaint rate**: the amount of payments with a complaint, compared with the seller's counted sales. Sales count only once the seller has paid a fee on them, and the fee is burned, so inventing sales costs real money. Complaints always count. A seller with complaints and no counted sales ranks worst. See [ADR 0015](contracts/opidex/adrs/0015-profile-index-and-complaint-rate.md) for the design and its limits.
+
 ## Transaction reports
 
 Either side of a completed payment can report it, even if the other side has never joined. The report goes on-chain encrypted, and besides the attestor only the two sides can open it, each with the transaction ID and its own email or merchant ID. Everyone else sees that some payment was reported, and when the time to review it ends. If both sides report a payment, it counts once.
@@ -71,8 +77,8 @@ Reports work from the client library on localnet: see `reportTransaction` and `f
 
 | Package | Path | Purpose |
 | --- | --- | --- |
-| `@opidex/web` | [`apps/web`](apps/web) | React app for profiles, email claims and reviews |
-| `@opidex/attestor` | [`services/attestor`](services/attestor) | Checks payments, signs records, and relays text to Arweave, and new email profiles and payment reports to Ethereum |
+| `@opidex/web` | [`apps/web`](apps/web) | React app for profiles, search, email claims and reviews |
+| `@opidex/attestor` | [`services/attestor`](services/attestor) | Checks payments, signs records and sales totals, and relays text to Arweave, and new email profiles and payment reports to Ethereum |
 | `@opidex/protocol` | [`packages/protocol`](packages/protocol) | Shared types, hashing, review format and client |
 | `@opidex/email-proof` | [`packages/email-proof`](packages/email-proof) | Circuit and prover for signed emails |
 | `@opidex/contracts` | [`contracts/opidex`](contracts/opidex) | Solidity contract and [design decisions](contracts/opidex/adrs/README.md) |

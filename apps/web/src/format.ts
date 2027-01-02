@@ -1,3 +1,4 @@
+import { amountKindsOf, amountsOf, complaintRate, ProfileKind, type AmountKind, type ProfileTotals } from '@opidex/protocol'
 import { BaseError, ContractFunctionRevertedError } from 'viem'
 
 const CONTRACT_ERRORS: Record<string, string> = {
@@ -12,6 +13,8 @@ const CONTRACT_ERRORS: Record<string, string> = {
   EmailNotClaimed: 'Nobody holds this email account now. Claim it again first.',
   ReviewsClosed: 'Reviews of this payment are closed.',
   PayerEmailNotHeld: 'Your profile no longer holds the email that paid. Claim it again first.',
+  VolumeStatementExpired: 'This price is too old. Ask for a new one.',
+  VolumeNotHigher: 'These sales are already counted.',
   SelfReview: 'You cannot review a payment between two emails of your own profile.',
 }
 
@@ -38,3 +41,23 @@ export const formatDate = (seconds: number) =>
   new Date(seconds * 1000).toLocaleDateString('en-US', { dateStyle: 'medium', timeZone: 'UTC' })
 
 export const complaints = (count: number) => `${count} complaint${count === 1 ? '' : 's'}`
+
+export const amountLabel = ({ currency, mocked }: AmountKind) => `${currency}${mocked ? ' (mocked)' : ''}`
+
+const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 })
+
+/** Counts the complaints, and compares them with the counted sales in each currency on its own. */
+export function summary(profile: ProfileTotals): string {
+  const amounts = amountKindsOf([profile]).map((kind) => {
+    const found = amountsOf(profile, kind)
+    const rate = complaintRate(found)
+    const mocked = kind.mocked ? ' (mocked)' : ''
+    const reviewed = formatAmount(found.reviewed, kind.currency)
+    if (rate === null || rate === Infinity) return `about ${reviewed} in complaints${mocked}, no counted sales`
+    return `${percent.format(rate)} complaint rate: about ${reviewed} of ${formatAmount(found.volume, kind.currency)} in sales${mocked}`
+  })
+  return [complaints(profile.reviewCount), ...(amounts.length ? amounts : ['no counted sales'])].join(' · ')
+}
+
+export const profileLabel = ({ kind, name, id }: ProfileTotals) =>
+  kind === ProfileKind.Registered ? `@${name}` : (name ?? `Email profile ${id.slice(2, 10)}`)

@@ -87,6 +87,15 @@
       "status": "succeeded"
     },
     {
+      "id": "pi_mock_sam_003",
+      "payerEmail": "alex@work.example",
+      "payeeEmail": "sam@example.com",
+      "amount": 91000,
+      "currency": "USD",
+      "paidDaysAgo": 20,
+      "status": "succeeded"
+    },
+    {
       "id": "pi_mock_alex_self",
       "payerEmail": "alex@example.com",
       "payeeEmail": "alex@work.example",

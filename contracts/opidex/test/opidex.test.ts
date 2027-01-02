@@ -8,6 +8,7 @@ import {
   environmentSalt,
   opidexAbi,
   paymentKeyFor,
+  ProfileKind,
   ProofType,
   recordDomain,
   reportTypes,
@@ -16,6 +17,7 @@ import {
   type EmailClaim,
   type ReviewTicket,
   type SealedReport,
+  type VolumeStatement,
 } from '@opidex/protocol'
 import {
   BaseError,
@@ -25,6 +27,7 @@ import {
   encodeDeployData,
   http,
   keccak256,
+  pad,
   publicActions,
   toFunctionSelector,
   walletActions,
@@ -42,6 +45,7 @@ const compiled = compileOpidex()
 const compiledVerifier = compileExactVerifier()
 const KEY_ROOT: Hex = `0x0${'6'.repeat(63)}`
 const ENVIRONMENT = environmentSalt('test')
+const FEE_BPS = 500
 const attestor = privateKeyToAccount(generatePrivateKey())
 const impostor = privateKeyToAccount(generatePrivateKey())
 const entityId = entityIdFor('mock', 'acct_1')
@@ -79,7 +83,7 @@ async function deploy(compiledContract: { abi: Abi; bytecode: Hex }, args: unkno
 
 beforeEach(async () => {
   verifier ??= await deploy(compiledVerifier)
-  contract = await deploy(compiled, [attestor.address, verifier, KEY_ROOT, ENVIRONMENT])
+  contract = await deploy(compiled, [attestor.address, verifier, KEY_ROOT, ENVIRONMENT, FEE_BPS])
 })
 
 async function register(account: Address, handle: string) {
@@ -172,18 +176,54 @@ test('whoever holds the email that paid publishes one review against an entity',
   assert.equal(event?.args.reportId, report.reportId)
 })
 
-test('reviewed volume is kept separately per currency', async () => {
+test('the first review puts a profile in the index, and totals keep currencies and kinds of proof apart', async () => {
   await allowReviews()
   await openEntity()
+  assert.deepEqual(await indexed(), [], 'a profile without reviews is not listed')
   await submit(ticket({ amount: 100n }))
   await submit(ticket({ amount: 50n, id: paymentKeyFor('mock', 'pi_2') }))
   await submit(ticket({ amount: 7n, id: paymentKeyFor('mock', 'pi_3'), currency: encodeCurrency('EUR') }))
-  const volume = (code: string) =>
-    chain.readContract({
-      address: contract, abi: opidexAbi, functionName: 'reviewedVolume', args: [entityId, encodeCurrency(code)],
-    })
-  assert.equal(await volume('USD'), 150n)
-  assert.equal(await volume('EUR'), 7n)
+  await submit(ticket({ amount: 3n, id: paymentKeyFor('mock', 'pi_4'), proofType: ProofType.StripeReceipt }))
+  assert.deepEqual(await indexed(), [{
+    id: entityId, kind: ProfileKind.Business, name: 'Northwind Movers', holder: zeroAddress,
+    totals: [
+      { currency: encodeCurrency('USD'), proofType: ProofType.MockTransaction, reviewCount: 2n, reviewed: 150n, volume: 0n },
+      { currency: encodeCurrency('EUR'), proofType: ProofType.MockTransaction, reviewCount: 1n, reviewed: 7n, volume: 0n },
+      { currency: encodeCurrency('USD'), proofType: ProofType.StripeReceipt, reviewCount: 1n, reviewed: 3n, volume: 0n },
+    ],
+  }])
+})
+
+test('the index lists an email beside the profiles that count its reviews, and names who holds it', async () => {
+  await registerBoth()
+  await allowReviews(critic)
+  await openEntity()
+  await submit(ticket(), { account: critic })
+  await openEmail()
+  await reviewEmail(2)
+  // Claiming an email without reviews adds nothing.
+  await claimEmail(await emailClaim({ emailId: secondEmail }), { owner: other })
+  const summary = async () =>
+    (await indexed()).map(({ id, kind, name, holder, totals }) => [id, kind, name, holder, totals.length])
+  const business = [entityId, ProfileKind.Business, 'Northwind Movers', zeroAddress, 1]
+  assert.deepEqual(await summary(), [business, [emailId, ProfileKind.Email, '', zeroAddress, 1]])
+
+  await claimEmail(await emailClaim())
+  const casey = [ownerId(reviewer), ProfileKind.Registered, 'casey_01', zeroAddress, 1]
+  assert.deepEqual(await summary(), [business, [emailId, ProfileKind.Email, '', reviewer, 1], casey])
+  await releaseEmail(reviewer)
+  // The next review is in another currency, and counts only for the email.
+  await reviewEmail(3)
+  assert.deepEqual(await summary(), [business, [emailId, ProfileKind.Email, '', zeroAddress, 2], casey])
+  await claimEmail(await emailClaim({ claimNumber: 2n }))
+  assert.deepEqual((await summary())[2], [...casey.slice(0, 4), 2])
+  await heldEmails(reviewer)
+
+  const page = (offset: bigint, limit: bigint) =>
+    chain.readContract({ address: contract, abi: opidexAbi, functionName: 'listProfiles', args: [offset, limit] })
+  assert.deepEqual((await page(1n, 1n)).map(({ id }) => id), [emailId])
+  assert.deepEqual(await page(3n, 5n), [])
+  assert.equal(await chain.readContract({ address: contract, abi: opidexAbi, functionName: 'profileCount' }), 3n)
 })
 
 test('a payment cannot be reviewed twice, even after a correction or by the next holder of the email', async () => {
@@ -365,9 +405,35 @@ const releaseEmail = (owner: Address, id = emailId) => write({ functionName: 're
 const emailProfile = (id = emailId) =>
   chain.readContract({ address: contract, abi: opidexAbi, functionName: 'getEmailProfile', args: [id] })
 
-/** The emails of a profile, each with its counted reviews and whether the profile still holds it. */
+const ownerId = (owner: Address) => pad(owner).toLowerCase() as Hex
+
+const indexed = () =>
+  chain.readContract({ address: contract, abi: opidexAbi, functionName: 'listProfiles', args: [0n, 100n] })
+
+/**
+ * The emails of a profile, each with its counted reviews and whether the profile still holds it. It also checks that the
+ * profile's totals in the index are exactly the sum of those reviews.
+ */
 async function heldEmails(owner: Address) {
-  const held = await chain.readContract({ address: contract, abi: opidexAbi, functionName: 'listHeldEmails', args: [owner, 0n, 10n] })
+  const read = { address: contract, abi: opidexAbi } as const
+  const held = await chain.readContract({ ...read, functionName: 'listHeldEmails', args: [owner, 0n, 10n] })
+  const expected: Record<string, { count: bigint; amount: bigint }> = {}
+  for (const { id, reviewCount } of held) {
+    for (const { currency, proofType, amount } of await chain.readContract({ ...read, functionName: 'listReviews', args: [id, 0n, reviewCount] })) {
+      const total = (expected[`${currency} ${proofType}`] ??= { count: 0n, amount: 0n })
+      total.count += 1n
+      total.amount += amount
+    }
+  }
+  const totals = (await indexed()).find(({ id }) => id === ownerId(owner))?.totals ?? []
+  assert.deepEqual(
+    Object.fromEntries(
+      totals
+        .filter(({ reviewCount }) => reviewCount > 0n)
+        .map(({ currency, proofType, reviewCount, reviewed }) => [`${currency} ${proofType}`, { count: reviewCount, amount: reviewed }]),
+    ),
+    expected,
+  )
   return held.map(({ id, reviewCount, linkExpiresAt }) => [id, reviewCount, linkExpiresAt > 0n])
 }
 
@@ -376,9 +442,12 @@ const registerBoth = async () => {
   await register(other, 'jordan')
 }
 
-/** Publishes the nth review of this test, about an email. */
+/** Publishes the nth review of this test, about an email. Each has another amount, and every third one is in euros. */
 const reviewEmail = async (n: number, id = emailId) =>
-  submit(ticket({ payeeId: id, id: paymentKeyFor('mock', `pi_${n}`) }), { account: critic })
+  submit(
+    ticket({ payeeId: id, id: paymentKeyFor('mock', `pi_${n}`), amount: BigInt(n) * 100n, currency: encodeCurrency(n % 3 ? 'USD' : 'EUR') }),
+    { account: critic },
+  )
 
 async function expireLinks() {
   await chain.increaseTime({ seconds: LINK_LIFETIME + 1 })
@@ -454,7 +523,7 @@ test('a claim code fits one proof field, differs between contracts and stops wor
   const code = await codeOf(claim)
   assert.match(code, /^0x00/)
   const first = contract
-  contract = await deploy(compiled, [attestor.address, verifier, KEY_ROOT, ENVIRONMENT])
+  contract = await deploy(compiled, [attestor.address, verifier, KEY_ROOT, ENVIRONMENT, FEE_BPS])
   assert.notEqual(await codeOf(claim), code)
   contract = first
 
@@ -464,16 +533,17 @@ test('a claim code fits one proof field, differs between contracts and stops wor
   await assert.rejects(claimEmail(claim, { signature, proof }), revertsWith('ClaimCodeExpired'))
 })
 
-test('the attestor, verifier and signing keys are required at deployment', async () => {
+test('the attestor, verifier, signing keys and fee are required at deployment', async () => {
   const reverts = (args: unknown[], name: string) =>
     assert.rejects(chain.call({ account: reviewer, data: encodeDeployData({ ...compiled, args }) }), (error: Error) => {
       assert.ok(error.message.includes(toFunctionSelector(`${name}()`)), error.message)
       return true
     })
-  await reverts([zeroAddress, verifier, KEY_ROOT, ENVIRONMENT], 'InvalidAttestor')
-  await reverts([attestor.address, other, KEY_ROOT, ENVIRONMENT], 'InvalidEmailVerifier')
-  await reverts([attestor.address, verifier, zeroHash, ENVIRONMENT], 'InvalidEmailVerifier')
-  await reverts([attestor.address, verifier, KEY_ROOT, zeroHash], 'InvalidEnvironment')
+  await reverts([zeroAddress, verifier, KEY_ROOT, ENVIRONMENT, FEE_BPS], 'InvalidAttestor')
+  await reverts([attestor.address, other, KEY_ROOT, ENVIRONMENT, FEE_BPS], 'InvalidEmailVerifier')
+  await reverts([attestor.address, verifier, zeroHash, ENVIRONMENT, FEE_BPS], 'InvalidEmailVerifier')
+  await reverts([attestor.address, verifier, KEY_ROOT, zeroHash, FEE_BPS], 'InvalidEnvironment')
+  for (const fee of [0, 10_001]) await reverts([attestor.address, verifier, KEY_ROOT, ENVIRONMENT, fee], 'InvalidVolumeFee')
 })
 
 test('a new proof of control moves an email with its reviews, and an old proof cannot bring it back', async () => {
@@ -542,6 +612,99 @@ test('an expired email leaves the profile until it is proven again', async () =>
   }
 })
 
+const statement = async (overrides: Partial<VolumeStatement> = {}): Promise<VolumeStatement> => ({
+  emailId, currency: encodeCurrency('USD'), proofType: ProofType.MockTransaction, amount: 9000n, weiPerUnit: 1000n,
+  expiresAt: (await chain.getBlock()).timestamp + 3600n, ...overrides,
+})
+
+async function payForVolume(
+  message: VolumeStatement, { owner = reviewer, signer = attestor, fee }: { owner?: Address; signer?: typeof attestor; fee?: bigint } = {},
+) {
+  const signature = await signer.signTypedData({
+    domain: attestationDomain(chainId, contract), types: attestationTypes, primaryType: 'VolumeStatement', message,
+  })
+  const call = { address: contract, abi: opidexAbi } as const
+  const value = fee ?? (await chain.readContract({ ...call, functionName: 'volumeFee', args: [message] }))
+  const { request } = await chain.simulateContract({
+    ...call, account: owner, functionName: 'payForVolume', args: [message, signature], value,
+  })
+  await chain.waitForTransactionReceipt({ hash: await chain.writeContract({ ...request, chain: null }) })
+}
+
+const volumeOf = async (id: Hex) =>
+  (await indexed()).find((profile) => profile.id === id)?.totals.reduce((sum, { volume }) => sum + volume, 0n)
+
+test('sales count only for a burned fee, and only the part that is new costs anything', async () => {
+  await register(reviewer, 'casey_01')
+  await claimEmail(await emailClaim())
+  const address = await chain.readContract({ address: contract, abi: opidexAbi, functionName: 'BURN_ADDRESS' })
+  const burned = async (action: Promise<void>, before: bigint) => {
+    await action
+    return (await chain.getBalance({ address })) - before
+  }
+  // 5% of 9,000 units at 1,000 wei. A seller without complaints joins the index this way.
+  assert.equal(await burned(payForVolume(await statement()), await chain.getBalance({ address })), 450_000n)
+  assert.deepEqual((await indexed()).map(({ id, holder }) => [id, holder]), [[emailId, reviewer], [ownerId(reviewer), zeroAddress]])
+  await assert.rejects(payForVolume(await statement()), revertsWith('VolumeNotHigher'))
+  await assert.rejects(payForVolume(await statement({ amount: 8000n })), revertsWith('VolumeNotHigher'))
+  // The smallest fee is one wei, not nothing.
+  const next = await statement({ amount: 9001n, weiPerUnit: 1n })
+  for (const fee of [0n, 2n]) await assert.rejects(payForVolume(next, { fee }), revertsWith('WrongFee'))
+  assert.equal(await burned(payForVolume(next), await chain.getBalance({ address })), 1n)
+  assert.deepEqual([await volumeOf(emailId), await volumeOf(ownerId(reviewer))], [9001n, 9001n])
+  assert.equal(await chain.getBalance({ address: contract }), 0n)
+})
+
+test('a volume statement counts only as signed, in time, and for the profile that holds the email', async () => {
+  await registerBoth()
+  await claimEmail(await emailClaim())
+  await assert.rejects(payForVolume(await statement(), { signer: impostor }), revertsWith('InvalidAttestation'))
+  await assert.rejects(payForVolume(await statement(), { owner: other }), revertsWith('WrongEmailOwner'))
+  await assert.rejects(payForVolume(await statement({ emailId: secondEmail })), revertsWith('WrongEmailOwner'))
+  await assert.rejects(payForVolume(await statement({ weiPerUnit: 0n }), { fee: 0n }), revertsWith('InvalidVolume'))
+  await assert.rejects(
+    payForVolume(await statement({ expiresAt: (await chain.getBlock()).timestamp })), revertsWith('VolumeStatementExpired'),
+  )
+  assert.deepEqual(await indexed(), [])
+})
+
+test('paid volume moves with its email, while complaints stay behind as well', async () => {
+  await registerBoth()
+  await allowReviews(critic)
+  await claimEmail(await emailClaim())
+  await claimEmail(await emailClaim({ emailId: secondEmail }))
+  await reviewEmail(1)
+  await payForVolume(await statement())
+  await payForVolume(await statement({ emailId: secondEmail, amount: 500n, currency: encodeCurrency('EUR') }))
+  const volumes = async () => [await volumeOf(ownerId(reviewer)), await volumeOf(ownerId(other))]
+  assert.deepEqual(await volumes(), [9500n, undefined])
+
+  // One fee must not count for two profiles.
+  await claimEmail(await emailClaim({ claimNumber: 2n }), { owner: other })
+  assert.deepEqual(await volumes(), [500n, 9000n])
+  await releaseEmail(other)
+  assert.deepEqual(await volumes(), [500n, 0n])
+  assert.equal(await volumeOf(emailId), 9000n)
+  for (const owner of [reviewer, other]) await heldEmails(owner)
+  // Getting it back costs nothing more.
+  await claimEmail(await emailClaim({ claimNumber: 3n }))
+  await claimEmail(await emailClaim({ claimNumber: 4n }))
+  assert.deepEqual(await volumes(), [9500n, 0n])
+  await heldEmails(reviewer)
+
+  // A review after the expiry ends the link, and takes the volume along.
+  const snapshot = await chain.snapshot()
+  try {
+    await expireLinks()
+    await claimEmail(await emailClaim({ emailId: payerId, claimNumber: 2n }), { owner: critic })
+    await reviewEmail(2)
+    assert.deepEqual(await volumes(), [500n, 0n])
+    await heldEmails(reviewer)
+  } finally {
+    await chain.revert({ id: snapshot })
+  }
+})
+
 test('businesses and email profiles stay in separate lists', async () => {
   await openEntity()
   await openEmail()
@@ -603,7 +766,7 @@ test('a report can be replayed on another chain, but not in another environment'
   try {
     chain = connect(mirror.url)
     verifier = await deploy(compiledVerifier)
-    contract = await deploy(compiled, [attestor.address, verifier, KEY_ROOT, ENVIRONMENT])
+    contract = await deploy(compiled, [attestor.address, verifier, KEY_ROOT, ENVIRONMENT, FEE_BPS])
     await submitReport(recorded!.args, recorded!.args.signature)
     assert.deepEqual((await reportEvents()).map(({ args }) => args), [recorded!.args])
   } finally {
@@ -611,6 +774,6 @@ test('a report can be replayed on another chain, but not in another environment'
     verifier = firstVerifier
     await mirror.stop()
   }
-  contract = await deploy(compiled, [attestor.address, verifier, KEY_ROOT, environmentSalt('production')])
+  contract = await deploy(compiled, [attestor.address, verifier, KEY_ROOT, environmentSalt('production'), FEE_BPS])
   await assert.rejects(submitReport(report, recorded!.args.signature), revertsWith('InvalidAttestation'))
 })
