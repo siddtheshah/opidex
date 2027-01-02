@@ -5,7 +5,8 @@ artifacts/
 .env
 .env.*
 !.env.example
-# Data from the local Arweave gateway.
+!.env.email.example
+# Data from the local Arweave gateway, and messages from real mailboxes.
 .localnet/
 # Public points for the email proof. See packages/email-proof/src/points.ts.
 packages/email-proof/points/

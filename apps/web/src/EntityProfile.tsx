@@ -1,4 +1,5 @@
 import type { EntitySummary, OpidexClient } from '@opidex/protocol'
+import { useCallback } from 'react'
 import type { Wallet } from './App.tsx'
 import { complaints } from './format.ts'
 import { ReviewForm, ReviewList, useReviews } from './Reviews.tsx'
@@ -14,7 +15,7 @@ interface Props {
 }
 
 export function EntityProfile({ client, entity, wallet, onBack, onChanged, busy, setBusy }: Props) {
-  const { reviews, loadError, load } = useReviews(client, entity.id)
+  const { reviews, loadError, load } = useReviews(useCallback(() => client.listReviews(entity.id), [client, entity.id]))
 
   return (
     <section>

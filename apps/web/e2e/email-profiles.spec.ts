@@ -21,11 +21,11 @@ async function send(page: Page, password: string) {
 }
 
 const claimed = (page: Page) =>
-  expect(page.getByRole('status').filter({ hasText: 'Your profile holds this email account for the next year' })).toBeVisible({
+  expect(page.getByRole('status').filter({ hasText: 'Your profile holds this email account and its complaints for the next year' })).toBeVisible({
     timeout: PROOF_TIMEOUT,
   })
 
-test('create an unclaimed email profile, then claim two emails and make one public', async ({ page }) => {
+test('create an unclaimed email profile, then claim two emails for one profile', async ({ page }) => {
   await page.goto('/')
   await page.getByLabel('Localnet wallet').selectOption('2')
   const profile = page.getByRole('article', { name: 'Profile found' })
@@ -64,49 +64,46 @@ test('create an unclaimed email profile, then claim two emails and make one publ
   page.on('request', (request) => requests.push(request.postData() ?? ''))
   await page.getByRole('button', { name: 'Prove and claim' }).click()
   await claimed(page)
-  expect(requests.some((body) => body.includes('proof'))).toBe(true)
-  expect(requests.some((body) => /dkim/i.test(body))).toBe(false)
-  await expect(profile).toContainText('Claimed, owner hidden · 0 complaints')
+  expect(requests.some((body) => body.includes('eth_sendTransaction'))).toBe(true)
+  // As text, or as hex inside a transaction.
+  expect(requests.some((body) => /dkim|444b494d/i.test(body))).toBe(false)
+  await expect(profile).toContainText('Claimed by @alex_r · 0 complaints')
   await expect(profile).toContainText('Your profile holds this email account')
 
+  // The second message comes from a file, as a download from a real mailbox would.
   await find('alex@work.example')
-  await claim(page, 'mock-alex-work')
+  await page.getByRole('button', { name: 'Is this yours? Claim it' }).click()
+  await expect(page.getByLabel('Claim this email account')).toContainText('will find @alex_r')
+  await send(page, 'mock-alex-work')
+  await expect(original).toHaveValue(/^DKIM-Signature: /)
+  const download = { name: 'message.eml', mimeType: 'message/rfc822', buffer: Buffer.from(await original.inputValue()) }
+  await original.fill('')
+  await page.getByLabel('Or choose the downloaded message').setInputFiles(download)
+  await expect(original).toHaveValue(/^DKIM-Signature: /)
+  await page.getByRole('button', { name: 'Prove and claim' }).click()
   await claimed(page)
   const mine = page.getByRole('article', { name: 'Claimed email' })
   await expect(mine).toHaveCount(2)
-  await mine.nth(1).getByRole('button', { name: 'Make public' }).click()
-  await page.getByRole('button', { name: 'Show my handle permanently' }).click()
-  await expect(profile).toContainText('Claimed by @alex_r')
-
-  // After a reload the page has not looked for claims yet, but it must still warn the public owner.
-  await page.reload()
-  await page.getByLabel('Localnet wallet').selectOption('2')
-  await find('alex@example.com')
-  await expect(page.getByRole('button', { name: 'Claim or renew' })).toBeVisible()
-  await find('alex@work.example')
-  await expect(profile).toContainText('Renewing hides your handle')
-  await claim(page, 'mock-alex-work', 'Renew for a year')
-  await claimed(page)
-  await expect(profile).toContainText('Claimed, owner hidden')
+  await expect(profile).toContainText('This profile holds 2 email accounts')
 
   // Breaking only the refresh after a release must not report the release as failed.
   await page.route('**/api/v1/emails/lookup', (route) => route.abort())
   await mine.nth(1).getByRole('button', { name: 'Release' }).click()
-  await expect(page.getByRole('alert')).toContainText('Email account released. Its profile is unclaimed again. This page could not update')
+  await expect(page.getByRole('alert')).toContainText('Email account released. Its complaints so far still count for your profile. This page could not update')
   await page.unroute('**/api/v1/emails/lookup')
   await find('alex@work.example')
   await expect(profile).toContainText('Unclaimed')
 
-  // A reload forgets the typed emails, but the wallet still finds the other claim.
+  // A reload forgets the typed emails, but not what the profile holds.
   await page.reload()
   await page.getByLabel('Localnet wallet').selectOption('2')
-  await page.getByRole('button', { name: 'Show the ones I claimed' }).click()
   await expect(mine).toHaveCount(1)
   await expect(page.getByText('alex@example.com', { exact: true })).toHaveCount(0)
+  await find('alex@example.com')
+  await expect(page.getByRole('button', { name: 'Renew for a year' })).toBeVisible()
 
   await mine.getByRole('button', { name: 'Release' }).click()
   await expect(mine).toHaveCount(0)
-  await find('alex@example.com')
   await expect(profile).toContainText('Unclaimed · 0 complaints')
 })
 
@@ -130,10 +127,10 @@ test('a complaint about an email account creates its unclaimed profile', async (
 
   await claim(page, 'mock-sam')
   await claimed(page)
-  await expect(profile).toContainText('Claimed, owner hidden · 1 complaint')
+  await expect(profile).toContainText('Claimed by @taylor · 1 complaint')
   await expect(page.getByRole('article').filter({ hasText: 'Fence never built' })).toContainText('@taylor · paid $420.00')
 
-  // Two published profiles of one owner show their complaints together.
+  // Another email of the same profile leads to the same complaints.
   const find = async (email: string) => {
     await page.getByLabel('Email account').fill(email)
     await page.getByRole('button', { name: 'Find profile' }).click()
@@ -143,7 +140,7 @@ test('a complaint about an email account creates its unclaimed profile', async (
   // Only the claim is under way here, so the complaint form must not say that it is publishing.
   let resume = () => {}
   const held = new Promise<void>((resolve) => { resume = resolve })
-  await page.route('**/api/v1/emails/claim', async (route) => { await held; await route.continue() })
+  await page.route('**/email-proof/points/g1*', async (route) => { await held; await route.continue() })
   await claim(page, 'mock-northwind')
   await expect(page.getByRole('button', { name: 'Publish permanently' })).toBeDisabled()
   await expect(page.getByRole('button', { name: /Northwind Movers/ })).toBeDisabled()
@@ -151,19 +148,12 @@ test('a complaint about an email account creates its unclaimed profile', async (
   await claimed(page)
   const mine = page.getByRole('article', { name: 'Claimed email' })
   await expect(mine).toHaveCount(2)
-  for (const email of ['sam@example.com', 'hello@northwind.example']) {
-    await mine.filter({ hasText: email }).getByRole('button', { name: 'Make public' }).click()
-    await page.getByRole('button', { name: 'Show my handle permanently' }).click()
-    await expect(mine.filter({ hasText: email })).toContainText('Shown under your handle')
-  }
-  await expect(profile).toContainText('This owner shows 2 email profiles, with 1 complaint in total')
+  await expect(profile).toContainText('Claimed by @taylor · 1 complaint')
+  await expect(profile).toContainText('This profile holds 2 email accounts')
+  await expect(page.getByRole('article').filter({ hasText: 'Fence never built' })).toBeVisible()
 
   // Someone else proves control of the same mailbox while this page is open.
   await find('sam@example.com')
-  await claim(page, 'mock-sam', 'Renew for a year')
-  await claimed(page)
-  await expect(profile).toContainText('Claimed, owner hidden')
-  await expect(profile).toContainText('Your profile holds this email account')
   const client = await OpidexClient.connect(new URL('/api', page.url()).href)
   const other = (await client.localAddresses())[5]!
   await client.registerProfile(other, 'other_owner')
@@ -174,16 +164,19 @@ test('a complaint about an email account creates its unclaimed profile', async (
   const { message } = (await sent.json()) as { message: string }
   const prover = await EmailProver.start(client.deployment.signingKeys, await loadProvingPoints())
   try {
-    await client.claimEmail(draft, message, (text, about) => prover.prove(text, about))
+    await client.claimEmail(other, draft, message, (text, about) => prover.prove(text, about))
   } finally {
     await prover.stop()
   }
-  await find('sam@example.com')
-  await expect(page.getByRole('button', { name: 'Claim or renew' })).toBeVisible()
-  await expect(profile).not.toContainText('Your profile holds this email account')
-  await mine.filter({ hasText: 'sam@example.com' }).getByRole('button', { name: 'Make public' }).click()
-  await page.getByRole('button', { name: 'Show my handle permanently' }).click()
+  await mine.filter({ hasText: 'sam@example.com' }).getByRole('button', { name: 'Release' }).click()
   await expect(page.getByRole('alert')).toHaveText('Another profile holds this email account now.')
+  await find('sam@example.com')
+  await expect(profile).toContainText('Claimed by @other_owner · 1 complaint')
+  await expect(profile).not.toContainText('Your profile holds this email account')
+  // The complaint from before the move still counts for the profile that lost the email.
+  await find('hello@northwind.example')
+  await expect(profile).toContainText('Claimed by @taylor · 1 complaint')
+  await find('sam@example.com')
 
   // A slow refresh after a complaint must not replace a newer lookup.
   let refreshed = () => {}

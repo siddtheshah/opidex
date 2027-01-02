@@ -3,9 +3,6 @@ import { after, before, beforeEach, test } from 'node:test'
 import {
   attestationDomain,
   attestationTypes,
-  emailCommitment,
-  emailOwnerHash,
-  emailReleaseLock,
   encodeCurrency,
   entityIdFor,
   environmentSalt,
@@ -248,17 +245,13 @@ test('lists return partial and empty pages at the end', async () => {
 })
 
 const emailId: Hex = `0x${'e1'.repeat(32)}`
-const SALT: Hex = `0x${'5a'.repeat(32)}`
-const RELEASE_KEY: Hex = `0x${'7e'.repeat(32)}`
-const RELEASE_LOCK = emailReleaseLock(RELEASE_KEY)
 const BLINDED: Hex = `0x00${'b1'.repeat(31)}`
 const LINK_LIFETIME = 365 * 24 * 60 * 60
 
 type RelayedWrite =
   | { functionName: 'openEmailProfile'; args: [Hex, Hex] }
   | { functionName: 'claimEmail'; args: [EmailClaim, Hex, Hex] }
-  | { functionName: 'releaseEmail'; args: [Hex, Hex, Hex] }
-  | { functionName: 'publishEmailLink'; args: [Hex, Hex, Hex] }
+  | { functionName: 'releaseEmail'; args: [Hex] }
   | { functionName: 'reportTransaction'; args: [Hex, number, boolean, Hex, Hex] }
 
 async function write(call: RelayedWrite, account = other) {
@@ -273,11 +266,11 @@ async function openEmail(id = emailId, signer = attestor) {
   await write({ functionName: 'openEmailProfile', args: [id, signature] })
 }
 
-const commitmentFor = (owner: Address, id = emailId) => emailCommitment(id, emailOwnerHash(owner, SALT), RELEASE_LOCK)
+const secondEmail: Hex = `0x${'e2'.repeat(32)}`
 
 async function emailClaim(overrides: Partial<EmailClaim> = {}): Promise<EmailClaim> {
   const anchorBlock = (await chain.getBlockNumber({ cacheTime: 0 })) - 1n
-  return { emailId, commitment: commitmentFor(reviewer), claimNumber: 1n, anchorBlock, blindedEmail: BLINDED, ...overrides }
+  return { emailId, claimNumber: 1n, anchorBlock, blindedEmail: BLINDED, ...overrides }
 }
 
 const bind = ({ emailId: id, blindedEmail }: EmailClaim, signer = attestor) =>
@@ -286,20 +279,42 @@ const bind = ({ emailId: id, blindedEmail }: EmailClaim, signer = attestor) =>
     message: { emailId: id, blindedEmail },
   })
 
-const codeOf = ({ emailId: id, commitment, claimNumber, anchorBlock }: EmailClaim) =>
+const codeOf = ({ emailId: id, claimNumber, anchorBlock }: EmailClaim, owner = reviewer) =>
   chain.readContract({
-    address: contract, abi: opidexAbi, functionName: 'claimCode', args: [id, commitment, claimNumber, anchorBlock],
+    address: contract, abi: opidexAbi, functionName: 'claimCode', args: [id, owner, claimNumber, anchorBlock],
   })
 
 /** What ExactVerifier accepts for a claim. */
-const proofOf = async (claim: EmailClaim, root = KEY_ROOT) =>
-  keccak256(concat([root, claim.blindedEmail, await codeOf(claim)]))
+const proofOf = async (claim: EmailClaim, { owner = reviewer, root = KEY_ROOT } = {}) =>
+  keccak256(concat([root, claim.blindedEmail, await codeOf(claim, owner)]))
 
-const claimEmail = async (claim: EmailClaim, { signature, proof }: { signature?: Hex; proof?: Hex } = {}) =>
-  write({ functionName: 'claimEmail', args: [claim, signature ?? (await bind(claim)), proof ?? (await proofOf(claim))] })
+const claimEmail = async (claim: EmailClaim, { owner = reviewer, signature, proof }: { owner?: Address; signature?: Hex; proof?: Hex } = {}) =>
+  write({ functionName: 'claimEmail', args: [claim, signature ?? (await bind(claim)), proof ?? (await proofOf(claim, { owner }))] }, owner)
+
+const releaseEmail = (owner: Address, id = emailId) => write({ functionName: 'releaseEmail', args: [id] }, owner)
 
 const emailProfile = (id = emailId) =>
   chain.readContract({ address: contract, abi: opidexAbi, functionName: 'getEmailProfile', args: [id] })
+
+/** The emails of a profile, each with its counted reviews and whether the profile still holds it. */
+async function heldEmails(owner: Address) {
+  const held = await chain.readContract({ address: contract, abi: opidexAbi, functionName: 'listHeldEmails', args: [owner, 0n, 10n] })
+  return held.map(({ id, reviewCount, linkExpiresAt }) => [id, reviewCount, linkExpiresAt > 0n])
+}
+
+const registerBoth = async () => {
+  await register(reviewer, 'casey_01')
+  await register(other, 'jordan')
+}
+
+/** Publishes the nth review of this test, about an email. */
+const reviewEmail = async (n: number, id = emailId) =>
+  submit(await payment({ entityId: id, paymentKey: paymentKeyFor('mock', `pi_${n}`) }))
+
+async function expireLinks() {
+  await chain.increaseTime({ seconds: LINK_LIFETIME + 1 })
+  await chain.mine({ blocks: 1 })
+}
 
 test('anyone can open an unclaimed email profile once, with an attested ID', async () => {
   assert.equal((await emailProfile()).openedAt, 0n)
@@ -308,35 +323,51 @@ test('anyone can open an unclaimed email profile once, with an attested ID', asy
   await openEmail()
   const profile = await emailProfile()
   assert.ok(profile.openedAt > 0n)
-  assert.deepEqual([profile.commitment, profile.claimCount, profile.publicOwner], [zeroHash, 0n, zeroAddress])
+  assert.deepEqual([profile.owner, profile.claimCount], [zeroAddress, 0n])
   await assert.rejects(openEmail(), revertsWith('EmailProfileExists'))
 })
 
-test('claiming opens a missing profile, and never shows the owner', async () => {
+test('a registered profile collects several emails, each with the reviews it already had', async () => {
   const claim = await emailClaim()
-  await claimEmail(claim)
-  const profile = await emailProfile()
-  assert.equal(profile.commitment, commitmentFor(reviewer))
-  assert.equal(profile.publicOwner, zeroAddress)
-  const logs = await chain.getLogs({ address: contract, fromBlock: 0n })
-  assert.ok(logs.length > 0)
-  assert.ok(!JSON.stringify(logs.map(({ data, topics }) => [data, topics])).includes(reviewer.slice(2).toLowerCase()))
+  await assert.rejects(claimEmail(claim), revertsWith('NotRegistered'))
+  await registerBoth()
+  await openEmail()
+  await reviewEmail(1)
+  await claimEmail(await emailClaim())
+  // The second email has no profile yet, so claiming it opens one.
+  await claimEmail(await emailClaim({ emailId: secondEmail }))
+  await reviewEmail(2, secondEmail)
+  await reviewEmail(3, secondEmail)
+  assert.deepEqual(await heldEmails(reviewer), [[emailId, 1n, true], [secondEmail, 2n, true]])
+  assert.deepEqual(await heldEmails(other), [])
+  for (const id of [emailId, secondEmail]) assert.equal((await emailProfile(id)).owner, reviewer)
+
+  // Renewing adds nothing twice.
+  await claimEmail(await emailClaim({ claimNumber: 2n }))
+  assert.deepEqual(await heldEmails(reviewer), [[emailId, 1n, true], [secondEmail, 2n, true]])
+  const page = (offset: bigint, limit: bigint) =>
+    chain.readContract({ address: contract, abi: opidexAbi, functionName: 'listHeldEmails', args: [reviewer, offset, limit] })
+  assert.deepEqual((await page(1n, 1n)).map(({ id }) => id), [secondEmail])
+  assert.deepEqual(await page(2n, 5n), [])
 })
 
 test('a claim needs a proof about this claim, this email and the registered keys', async () => {
+  await registerBoth()
   const valid = await emailClaim()
   const [signature, proof] = [await bind(valid), await proofOf(valid)]
-  // An email for one claim cannot be used for another, so a thief who sees it gains nothing.
-  await assert.rejects(claimEmail({ ...valid, commitment: commitmentFor(other) }, { signature, proof }), revertsWith('InvalidEmailProof'))
+  // Only the address that the email names can use it. A thief who sees it gains nothing, and nobody can add an email
+  // to someone else's profile.
+  await assert.rejects(claimEmail(valid, { owner: other, signature, proof }), revertsWith('InvalidEmailProof'))
   await assert.rejects(
     claimEmail({ ...valid, anchorBlock: valid.anchorBlock - 1n }, { signature, proof }), revertsWith('InvalidEmailProof'),
   )
-  await assert.rejects(claimEmail(valid, { proof: await proofOf(valid, zeroHash) }), revertsWith('InvalidEmailProof'))
+  await assert.rejects(claimEmail(valid, { proof: await proofOf(valid, { root: zeroHash }) }), revertsWith('InvalidEmailProof'))
   await assert.rejects(claimEmail(valid, { proof: '0x' }), revertsWith('InvalidEmailProof'))
   await claimEmail(valid, { signature, proof })
 })
 
 test('only the attestor says which email profile a blinded email belongs to', async () => {
+  await register(reviewer, 'casey_01')
   const valid = await emailClaim()
   const signature = await bind(valid)
   await assert.rejects(claimEmail(valid, { signature: await bind(valid, impostor) }), revertsWith('InvalidAttestation'))
@@ -344,11 +375,11 @@ test('only the attestor says which email profile a blinded email belongs to', as
     await assert.rejects(claimEmail({ ...valid, ...change }, { signature }), revertsWith('InvalidAttestation'))
   }
   await assert.rejects(claimEmail(await emailClaim({ emailId: zeroHash })), revertsWith('InvalidEmailProfile'))
-  await assert.rejects(claimEmail(await emailClaim({ commitment: zeroHash })), revertsWith('InvalidEmailClaim'))
   await assert.rejects(claimEmail(await emailClaim({ claimNumber: 2n })), revertsWith('WrongClaimNumber'))
 })
 
 test('a claim code fits one proof field, differs between contracts and stops working after 256 blocks', async () => {
+  await register(reviewer, 'casey_01')
   const claim = await emailClaim()
   const code = await codeOf(claim)
   assert.match(code, /^0x00/)
@@ -375,81 +406,66 @@ test('the attestor, verifier and signing keys are required at deployment', async
   await reverts([attestor.address, verifier, KEY_ROOT, zeroHash], 'InvalidEnvironment')
 })
 
-test('a new proof of control replaces the claim, and an old email cannot bring it back', async () => {
+test('a new proof of control moves an email with its reviews, and an old proof cannot bring it back', async () => {
+  await registerBoth()
   const first = await emailClaim()
   const [signature, proof] = [await bind(first), await proofOf(first)]
   await claimEmail(first, { signature, proof })
-  await register(reviewer, 'casey_01')
-  await write({ functionName: 'publishEmailLink', args: [emailId, SALT, RELEASE_LOCK] }, reviewer)
-  await claimEmail(await emailClaim({ commitment: commitmentFor(other), claimNumber: 2n }))
-  const profile = await emailProfile()
-  assert.deepEqual([profile.commitment, profile.publicOwner], [commitmentFor(other), zeroAddress])
+  await reviewEmail(1)
+  await claimEmail(await emailClaim({ claimNumber: 2n }), { owner: other })
+  await reviewEmail(2)
+  // The review from before the move counts for both, so nobody clears a record by moving emails around.
+  assert.deepEqual(await heldEmails(reviewer), [[emailId, 1n, false]])
+  assert.deepEqual(await heldEmails(other), [[emailId, 2n, true]])
   await assert.rejects(claimEmail(first, { signature, proof }), revertsWith('WrongClaimNumber'))
   await assert.rejects(claimEmail({ ...first, claimNumber: 3n }, { signature, proof }), revertsWith('InvalidEmailProof'))
-  await assert.rejects(
-    write({ functionName: 'releaseEmail', args: [emailId, emailOwnerHash(reviewer, SALT), RELEASE_KEY] }), revertsWith('WrongEmailOwner'),
-  )
+  await assert.rejects(releaseEmail(reviewer), revertsWith('WrongEmailOwner'))
+
+  await claimEmail(await emailClaim({ claimNumber: 3n }))
+  assert.deepEqual(await heldEmails(reviewer), [[emailId, 2n, true]])
+  assert.deepEqual(await heldEmails(other), [[emailId, 2n, false]])
 })
 
-test('releasing or losing a claim keeps the profile and its reviews', async () => {
-  await register(reviewer, 'casey_01')
+test('releasing an email keeps its reviews so far on the profile, and later ones off it', async () => {
+  await registerBoth()
+  await assert.rejects(releaseEmail(reviewer), revertsWith('EmailNotClaimed'))
   await claimEmail(await emailClaim())
-  await submit(await payment({ entityId: emailId }))
-  const ownerHash = emailOwnerHash(reviewer, SALT)
-  await assert.rejects(
-    write({ functionName: 'releaseEmail', args: [emailId, emailOwnerHash(other, SALT), RELEASE_KEY] }), revertsWith('WrongEmailOwner'),
-  )
-  await write({ functionName: 'releaseEmail', args: [emailId, ownerHash, RELEASE_KEY] })
+  await reviewEmail(1)
+  await assert.rejects(releaseEmail(other), revertsWith('WrongEmailOwner'))
+  await releaseEmail(reviewer)
+  await assert.rejects(releaseEmail(reviewer), revertsWith('EmailNotClaimed'))
+  await reviewEmail(2)
   const released = await emailProfile()
-  assert.deepEqual([released.commitment, released.claimCount, released.reviewCount], [zeroHash, 1n, 1n])
-  await assert.rejects(write({ functionName: 'releaseEmail', args: [emailId, ownerHash, RELEASE_KEY] }), revertsWith('EmailNotClaimed'))
+  assert.deepEqual([released.owner, released.claimCount, released.reviewCount], [zeroAddress, 1n, 2n])
+  assert.deepEqual(await heldEmails(reviewer), [[emailId, 1n, false]])
+})
 
-  await claimEmail(await emailClaim({ claimNumber: 2n }))
-  assert.equal((await emailProfile()).reviewCount, 1n)
+test('an expired email leaves the profile until it is proven again', async () => {
+  await registerBoth()
+  await claimEmail(await emailClaim())
+  await claimEmail(await emailClaim({ emailId: secondEmail }))
+  await reviewEmail(1)
+  await reviewEmail(2, secondEmail)
   const snapshot = await chain.snapshot()
   try {
-    await chain.increaseTime({ seconds: LINK_LIFETIME + 1 })
-    await chain.mine({ blocks: 1 })
+    await expireLinks()
     const expired = await emailProfile()
-    assert.deepEqual([expired.commitment, expired.linkExpiresAt, expired.reviewCount], [zeroHash, 0n, 1n])
-    await assert.rejects(
-      write({ functionName: 'publishEmailLink', args: [emailId, SALT, RELEASE_LOCK] }, reviewer), revertsWith('EmailNotClaimed'),
-    )
-    await claimEmail(await emailClaim({ claimNumber: 3n }))
-    assert.equal((await emailProfile()).commitment, commitmentFor(reviewer))
+    assert.deepEqual([expired.owner, expired.linkExpiresAt, expired.reviewCount], [zeroAddress, 0n, 1n])
+    await assert.rejects(releaseEmail(reviewer), revertsWith('EmailNotClaimed'))
+    assert.deepEqual(await heldEmails(reviewer), [[emailId, 1n, false], [secondEmail, 1n, false]])
+
+    // Reviews after the expiry do not count for the last owner, unless they prove control again.
+    await reviewEmail(3)
+    await reviewEmail(4)
+    await reviewEmail(5, secondEmail)
+    assert.deepEqual(await heldEmails(reviewer), [[emailId, 1n, false], [secondEmail, 1n, false]])
+    await claimEmail(await emailClaim({ claimNumber: 2n }))
+    await claimEmail(await emailClaim({ emailId: secondEmail, claimNumber: 2n }), { owner: other })
+    assert.deepEqual(await heldEmails(reviewer), [[emailId, 3n, true], [secondEmail, 1n, false]])
+    assert.deepEqual(await heldEmails(other), [[secondEmail, 2n, true]])
   } finally {
     await chain.revert({ id: snapshot })
   }
-})
-
-test('only the hidden owner can make a link public, and one profile can hold several', async () => {
-  const second: Hex = `0x${'e2'.repeat(32)}`
-  await claimEmail(await emailClaim())
-  await claimEmail(await emailClaim({ emailId: second, commitment: commitmentFor(reviewer, second) }))
-  const publish = (id: Hex, account: Address) => write({ functionName: 'publishEmailLink', args: [id, SALT, RELEASE_LOCK] }, account)
-  await assert.rejects(publish(emailId, reviewer), revertsWith('NotRegistered'))
-  await register(reviewer, 'casey_01')
-  await register(other, 'jordan')
-  await assert.rejects(publish(emailId, other), revertsWith('WrongEmailOwner'))
-  await publish(emailId, reviewer)
-  await publish(second, reviewer)
-  const page = await chain.readContract({
-    address: contract, abi: opidexAbi, functionName: 'listEmailProfiles', args: [0n, 10n],
-  })
-  assert.deepEqual(page.map(({ id, publicOwner }) => [id, publicOwner]), [[emailId, reviewer], [second, reviewer]])
-})
-
-test('what an owner publishes cannot be used to release their claim', async () => {
-  await register(reviewer, 'casey_01')
-  await claimEmail(await emailClaim())
-  await write({ functionName: 'publishEmailLink', args: [emailId, SALT, RELEASE_LOCK] }, reviewer)
-  const ownerHash = emailOwnerHash(reviewer, SALT)
-  for (const shown of [SALT, RELEASE_LOCK, ownerHash, commitmentFor(reviewer), zeroHash]) {
-    await assert.rejects(write({ functionName: 'releaseEmail', args: [emailId, ownerHash, shown] }), revertsWith('WrongEmailOwner'))
-  }
-  assert.equal((await emailProfile()).publicOwner, reviewer)
-  await write({ functionName: 'releaseEmail', args: [emailId, ownerHash, RELEASE_KEY] })
-  assert.equal((await emailProfile()).commitment, zeroHash)
 })
 
 test('businesses and email profiles stay in separate lists', async () => {

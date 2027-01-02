@@ -67,6 +67,22 @@ Anyone can create a profile for any email account. To claim one, send the messag
 
 Edit [`fixtures/localnet/mailboxes.json`](fixtures/localnet/mailboxes.json) and restart the localnet to add more.
 
+## Test with a real mailbox
+
+This sends one message from a real Gmail account, and claims its profile on a new localnet with it. The message goes to the account itself and to `claims@example.com`, where nobody can receive mail, so Gmail also returns it in a failure notice. The test uses whichever copy is signed, and no second mailbox is needed. The chain, attestor and storage stay on your computer. Only Gmail sees the message and the sign-in. The test also reads Gmail's public signing keys from DNS.
+
+1. Use a test account, not your own. Turn on [2-Step Verification](https://myaccount.google.com/signinoptions/twosv) for it, then create an [app password](https://myaccount.google.com/apppasswords).
+2. Copy `.env.email.example` to `.env.email`, which git ignores, and fill in the email and the app password.
+3. Run the test. It starts its own localnet, so you don't need `localnet:setup`.
+
+```bash
+npm run localnet:email-test
+```
+
+The output never shows the email. The original message is kept in `.localnet/email-test/message.eml`, which git also ignores. Delete the app password when you no longer need it.
+
+Gmail is the only provider so far. To add another, implement [`EmailProvider`](scripts/localnet/email-providers/provider.ts) next to `gmail.ts` and list it in `index.ts`. If it allows app passwords, that takes only its settings.
+
 ## Browser tests
 
 ```bash

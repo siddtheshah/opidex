@@ -7,12 +7,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { text } from 'node:stream/consumers'
 import { after, before, test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { inspect } from 'node:util'
 import { ChainRelay } from '@opidex/attestor'
 import { EmailProver } from '@opidex/email-proof'
 import { loadProvingPoints } from '@opidex/email-proof/points'
-import { OpidexClient, opidexAbi, type EmailClaimDraft, type EmailProfile } from '@opidex/protocol'
-import { createPublicClient, createTestClient, http, type Address, type Hex } from 'viem'
+import { opidexAbi, type EmailClaimDraft } from '@opidex/protocol'
+import { BaseError, ContractFunctionRevertedError, createPublicClient, createTestClient, decodeFunctionData, http, publicActions, type Address, type Hex } from 'viem'
 import { freePort, startLocalnet, type Localnet } from './stack.ts'
 
 let localnet: Localnet
@@ -47,9 +48,19 @@ async function sendFrom(email: string, { subject }: EmailClaimDraft): Promise<st
   return (await localnet.mail.send({ from: email, password, subject }))!
 }
 
-async function claimEmail(address: Address, email: string): Promise<EmailProfile> {
+async function claimEmail(address: Address, email: string): Promise<void> {
   const draft = await localnet.client.prepareEmailClaim(address, email)
-  return localnet.client.claimEmail(draft, await sendFrom(email, draft), prove)
+  await localnet.client.claimEmail(address, draft, await sendFrom(email, draft), prove)
+}
+
+const emailIdOf = async (email: string) => (await localnet.client.lookUpEmail(email)).emailId
+
+const heldBy = async (address: Address) => (await localnet.client.getClaimedProfile(address))!.emails.map(({ id }) => id)
+
+const revertsWith = (...names: string[]) => (error: unknown) => {
+  const revert = error instanceof BaseError && error.walk((cause) => cause instanceof ContractFunctionRevertedError)
+  assert.ok(names.includes((revert as ContractFunctionRevertedError).data!.errorName), String(error))
+  return true
 }
 
 test('a stranger creates an email profile, and only the mailbox owner can claim it', async () => {
@@ -64,78 +75,79 @@ test('a stranger creates an email profile, and only the mailbox owner can claim 
   const draft = await client.prepareEmailClaim(casey, alex)
   assert.equal(await mail.send({ from: alex, password: 'guess', subject: draft.subject }), null)
   const proof = await prove(await sendFrom(alex, draft), draft)
-  const submit = (change: Partial<EmailClaimDraft>, sent = proof) => client.claimEmail({ ...draft, ...change }, '', async () => sent)
+  const submit = (address: Address, change: Partial<EmailClaimDraft> = {}, sent = proof) =>
+    client.claimEmail(address, { ...draft, ...change }, '', async () => sent)
 
   // Whoever sees this proof cannot use it for their own profile, or for another email account.
-  const thief = await client.prepareEmailClaim(jordan, alex)
-  const sam = await client.prepareEmailClaim(jordan, 'sam@example.com')
-  await assert.rejects(submit(thief), { code: 'EMAIL_NOT_VERIFIED' })
-  await assert.rejects(submit(sam), { code: 'EMAIL_NOT_VERIFIED' })
-  await assert.rejects(submit({ signature: sam.signature }), { code: 'INVALID_ATTESTATION' })
+  const sam = await client.prepareEmailClaim(casey, 'sam@example.com')
+  await assert.rejects(submit(jordan), revertsWith('InvalidEmailProof'))
+  await assert.rejects(submit(casey, sam), revertsWith('InvalidEmailProof'))
+  await assert.rejects(submit(casey, { signature: sam.signature }), revertsWith('InvalidAttestation'))
   const altered = `${proof.slice(0, 2000)}${proof[2000] === '0' ? '1' : '0'}${proof.slice(2001)}` as Hex
   for (const invalid of [altered, '0x', `0x${'00'.repeat(9536)}`] as const) {
-    await assert.rejects(submit({}, invalid), { code: 'EMAIL_NOT_VERIFIED' })
+    await assert.rejects(submit(casey, {}, invalid), revertsWith('InvalidEmailProof'))
   }
 
-  const claimed = await submit({})
-  assert.equal(claimed.id, created.id)
-  assert.equal(claimed.claim?.publicOwner, null)
-  await assert.rejects(submit({}), { code: 'CLAIM_CONFLICT' })
-  await assert.rejects(client.releaseEmail(jordan, created.id), { code: 'WRONG_EMAIL_OWNER' })
+  await submit(casey)
+  const claimed = await client.getEmailProfile(created.id)
+  assert.equal(claimed?.claim?.owner.handle, 'casey')
+  await assert.rejects(submit(casey), revertsWith('WrongClaimNumber'))
+  await assert.rejects(client.releaseEmail(jordan, created.id), revertsWith('WrongEmailOwner'))
 })
 
-test('one profile holds several email accounts, found again from its wallet alone', async () => {
-  const { client, deployment, attestorUrl } = localnet
+test('one profile holds several emails, and any of them leads to it', async () => {
+  const { client } = localnet
   // This email account has no profile yet, so claiming it creates one.
-  const work = await claimEmail(casey, 'alex@work.example')
-  const { emailId: home } = await client.lookUpEmail('alex@example.com')
-  const freshDevice = new OpidexClient(deployment, attestorUrl)
-  assert.deepEqual((await freshDevice.listClaimedEmails(casey)).map(({ id }) => id), [home, work.id])
-  assert.deepEqual(await freshDevice.listClaimedEmails(jordan), [])
-
-  await client.publishEmailLink(casey, work.id)
-  assert.equal((await client.getEmailProfile(work.id))?.claim?.publicOwner?.handle, 'casey')
-  assert.equal((await client.getEmailProfile(home))?.claim?.publicOwner, null)
+  await claimEmail(casey, 'alex@work.example')
+  const ids = [await emailIdOf('alex@example.com'), await emailIdOf('alex@work.example')]
+  assert.deepEqual(await heldBy(casey), ids)
+  for (const id of ids) assert.equal((await client.getEmailProfile(id))?.claim?.owner.address, casey)
+  assert.deepEqual(await heldBy(jordan), [])
+  assert.equal(await client.getClaimedProfile((await client.localAddresses())[8]!), null)
 })
 
 test('the mailbox decides: a new proof moves an email account to another profile', async () => {
   const { client } = localnet
-  const { emailId } = await client.lookUpEmail('alex@example.com')
+  const emailId = await emailIdOf('alex@example.com')
   await claimEmail(jordan, 'alex@example.com')
-  assert.deepEqual((await client.listClaimedEmails(jordan)).map(({ id }) => id), [emailId])
-  await assert.rejects(client.releaseEmail(casey, emailId), { code: 'WRONG_EMAIL_OWNER' })
+  assert.deepEqual(await heldBy(jordan), [emailId])
+  assert.deepEqual(await heldBy(casey), [await emailIdOf('alex@work.example')])
+  await assert.rejects(client.releaseEmail(casey, emailId), revertsWith('WrongEmailOwner'))
   await client.releaseEmail(jordan, emailId)
   assert.equal((await client.getEmailProfile(emailId))?.claim, null)
-  await assert.rejects(client.releaseEmail(jordan, emailId), { code: 'EMAIL_NOT_CLAIMED' })
+  await assert.rejects(client.releaseEmail(jordan, emailId), revertsWith('EmailNotClaimed'))
 })
 
 test('simultaneous claims of one email leave one owner, and the loser learns why', async () => {
   const { client } = localnet
   const email = 'hello@northwind.example'
-  const proven: [EmailClaimDraft, Hex][] = []
-  for (const draft of await Promise.all([casey, taylor].map((address) => client.prepareEmailClaim(address, email)))) {
-    proven.push([draft, await prove(await sendFrom(email, draft), draft)])
+  const proven: [Address, EmailClaimDraft, Hex][] = []
+  for (const address of [casey, taylor]) {
+    const draft = await client.prepareEmailClaim(address, email)
+    proven.push([address, draft, await prove(await sendFrom(email, draft), draft)])
   }
-  const results = await Promise.allSettled(proven.map(([draft, proof]) => client.claimEmail(draft, '', async () => proof)))
+  const results = await Promise.allSettled(
+    proven.map(([address, draft, proof]) => client.claimEmail(address, draft, '', async () => proof)),
+  )
   const failures = results.filter((result) => result.status === 'rejected')
-  assert.deepEqual(failures.map(({ reason }) => reason.code), ['CLAIM_CONFLICT'])
-  const owners = await Promise.all([casey, taylor].map((address) => client.listClaimedEmails(address)))
-  const { emailId } = await client.lookUpEmail(email)
-  assert.equal(owners.flat().filter(({ id }) => id === emailId).length, 1)
+  assert.equal(failures.length, 1)
+  assert.ok(revertsWith('WrongClaimNumber')(failures[0]!.reason))
+  const emailId = await emailIdOf(email)
+  const held = await Promise.all([casey, taylor].map(heldBy))
+  assert.equal(held.flat().filter((id) => id === emailId).length, 1)
 })
 
 test('simultaneous requests for different emails all succeed', async () => {
   const { client } = localnet
   const created = await Promise.all([1, 2, 3, 4, 5, 6].map((n) => client.createEmailProfile(`person${n}@example.com`)))
   assert.equal(new Set(created.map(({ id }) => id)).size, 6)
-  // A refused request must not block the ones after it.
-  const [refused, opened] = await Promise.allSettled([
-    client.releaseEmail(jordan, created[0]!.id), client.createEmailProfile('person7@example.com'),
-  ])
-  assert.deepEqual([refused.status, opened.status], ['rejected', 'fulfilled'])
+  // Opening the same one again changes nothing, and does not block the ones after it.
+  const [again, opened] = await Promise.all([client.createEmailProfile('person1@example.com'), client.createEmailProfile('person7@example.com')])
+  assert.equal(again.id, created[0]!.id)
+  assert.notEqual(opened.id, again.id)
 })
 
-test('a lost answer from the node is not a failure, and a real fault keeps the release key out of its error', async (t) => {
+test('a lost answer from the node is not a failure, and a real fault keeps the calldata out of its error', async (t) => {
   const { client, deployment } = localnet
   let mode: 'lose answer' | 'refuse' = 'refuse'
   const node = createServer(async (request, response) => {
@@ -154,28 +166,38 @@ test('a lost answer from the node is not a failure, and a real fault keeps the r
   const relayAddress = (await client.localAddresses())[9]!
   const relay = new ChainRelay(`http://127.0.0.1:${(node.address() as AddressInfo).port}`, deployment.contract, relayAddress)
 
-  // Capture what the client sends for a release, then pass it to the relay behind the faulty node.
-  const { emailId: id } = await client.lookUpEmail('alex@work.example')
-  let release: { ownerHash: Hex; releaseKey: Hex } | undefined
-  const recorder = createServer(async (request, response) => {
-    release = JSON.parse(await text(request))
-    response.end('{}')
-  }).listen(0, '127.0.0.1')
-  await once(recorder, 'listening')
-  t.after(() => { recorder.closeAllConnections(); recorder.close() })
-  const recording = new OpidexClient(deployment, `http://127.0.0.1:${(recorder.address() as AddressInfo).port}`)
-  await assert.rejects(recording.releaseEmail(casey, id), { message: 'The relay did not release this email' })
-  const { ownerHash, releaseKey } = release!
+  // Take the attestor's signature from a transaction, then undo that transaction.
+  const chain = createTestClient({ mode: 'anvil', transport: http(deployment.rpcUrl) }).extend(publicActions)
+  const snapshot = await chain.snapshot()
+  const { id } = await client.createEmailProfile('person8@example.com')
+  const [opened] = await chain.getContractEvents({
+    address: deployment.contract, abi: opidexAbi, eventName: 'EmailProfileOpened', args: { emailId: id }, fromBlock: 0n,
+  })
+  const { input } = await chain.getTransaction({ hash: opened!.transactionHash })
+  const signature = decodeFunctionData({ abi: opidexAbi, data: input }).args![1] as Hex
+  await chain.revert({ id: snapshot })
+  assert.equal(await client.getEmailProfile(id), null)
 
-  await assert.rejects(relay.release(id, ownerHash, releaseKey), (error: Error) => {
+  await assert.rejects(relay.open(id, `0x${'cd'.repeat(65)}`), { code: 'INVALID_ATTESTATION' })
+  await assert.rejects(relay.open(id, signature), (error: Error) => {
     assert.match(error.message, /^Relay failed: /)
-    assert.ok(!inspect(error).includes(releaseKey.slice(2)))
+    assert.ok(!inspect(error).includes(signature.slice(2)))
     return true
   })
-  assert.ok((await client.getEmailProfile(id))?.claim)
+  assert.equal(await client.getEmailProfile(id), null)
   mode = 'lose answer'
-  await relay.release(id, ownerHash, releaseKey)
-  assert.equal((await client.getEmailProfile(id))?.claim, null)
+  // The transaction is mined only after its answer is lost.
+  await chain.setAutomine(false)
+  try {
+    const opening = relay.open(id, signature)
+    while ((await chain.getTxpoolStatus()).pending === 0) await delay(20)
+    await delay(300)
+    await chain.mine({ blocks: 1 })
+    await opening
+  } finally {
+    await chain.setAutomine(true)
+  }
+  assert.ok(await client.getEmailProfile(id))
 })
 
 test('a one-sided review creates an unclaimed profile, and claiming the profile keeps its reviews', async () => {
@@ -196,39 +218,52 @@ test('a one-sided review creates an unclaimed profile, and claiming the profile 
   const stored = await (await fetch(`${deployment.arweaveUrl}/${arweaveTxId}`)).text()
   assert.ok(!stored.includes('sam'))
 
-  // Whoever won the business email above gets two more. Only the two that they publish are shown as belonging together.
-  const { emailId: business } = await client.lookUpEmail('hello@northwind.example')
-  const owner = (await client.listClaimedEmails(casey)).some(({ id }) => id === business) ? casey : taylor
-  const claimed = await claimEmail(owner, sam)
-  assert.deepEqual([claimed.id, claimed.reviewCount], [emailId, 1])
-  await claimEmail(owner, 'alex@example.com')
-  // The payment names a tagged spelling of the same email. The review lands on the claimed profile.
-  await client.submitEmailReview({ ...review, address: jordan, transactionId: 'pi_mock_sam_002' })
-  assert.deepEqual((await client.listReviews(emailId)).map(({ handle }) => handle), ['casey', 'jordan'])
-  await client.publishEmailLink(owner, emailId)
-  await client.publishEmailLink(owner, business)
-  const shown = (await client.listPublicEmails(owner)).map(({ id, reviewCount }) => [id, reviewCount])
-  assert.deepEqual(shown.sort(), [[emailId, 2], [business, 0]].sort())
+  // Jordan already holds one email. Absorbing this one adds its review to the same profile.
+  await claimEmail(jordan, 'alex@example.com')
+  await claimEmail(jordan, sam)
+  const held = [await emailIdOf('alex@example.com'), emailId]
+  const profileOf = async (address: Address) => {
+    const { reviewCount, emails } = (await client.getClaimedProfile(address))!
+    return { reviewCount, emails: emails.map(({ id }) => id) }
+  }
+  assert.deepEqual(await profileOf(jordan), { reviewCount: 1, emails: held })
+  // The payment names a tagged spelling of the same email. The review lands on the same profile.
+  await client.submitEmailReview({ ...review, address: taylor, transactionId: 'pi_mock_sam_002' })
+  const authors = async (address: Address) => (await client.listProfileReviews(address)).map(({ handle }) => handle)
+  assert.deepEqual(await authors(jordan), ['casey', 'taylor'])
 
-  await client.releaseEmail(owner, emailId)
-  const released = await client.getEmailProfile(emailId)
-  assert.deepEqual([released?.claim, released?.reviewCount], [null, 2])
+  // Moving the email on takes its reviews along, and does not clear the profile that had it.
+  await claimEmail(taylor, sam)
+  assert.deepEqual(await authors(taylor), ['casey', 'taylor'])
+  await client.releaseEmail(jordan, held[0]!)
+  assert.deepEqual(await profileOf(jordan), { reviewCount: 2, emails: [] })
+  assert.deepEqual(await authors(jordan), ['casey', 'taylor'])
 })
 
-test('relay transactions show neither the people nor the emails involved', async () => {
-  const { deployment } = localnet
+test('a report leads to the profiles that hold its emails now', async () => {
+  const { client } = localnet
+  const report = await client.reportTransaction({ transactionId: 'pi_mock_sam_001', party: { email: 'alex@example.com' } })
+  assert.equal((await client.getEmailProfile(report.payerId))?.claim, null)
+  await claimEmail(casey, 'alex@example.com')
+  assert.equal((await client.getEmailProfile(report.payerId))?.claim?.owner.handle, 'casey')
+  assert.equal((await client.getEmailProfile(report.payeeId))?.claim?.owner.handle, 'taylor')
+})
+
+test('no transaction names an email, and the relay keeps whoever creates a profile out of it', async () => {
+  const { client, deployment } = localnet
   const chain = createPublicClient({ transport: http(deployment.rpcUrl) })
-  const claims = await chain.getContractEvents({
-    address: deployment.contract, abi: opidexAbi, eventName: 'EmailClaimed', fromBlock: 0n,
-  })
-  assert.equal(claims.length, 6)
-  for (const { transactionHash } of claims) {
-    const { from, input } = await chain.getTransaction({ hash: transactionHash })
-    for (const address of [casey, jordan, taylor]) {
-      assert.notEqual(from.toLowerCase(), address.toLowerCase())
-      assert.ok(!input.includes(address.slice(2).toLowerCase()))
-    }
+  const relay = (await client.localAddresses())[9]!.toLowerCase()
+  const events = await Promise.all((['EmailProfileOpened', 'EmailClaimed'] as const).map((eventName) =>
+    chain.getContractEvents({ address: deployment.contract, abi: opidexAbi, eventName, fromBlock: 0n }),
+  ))
+  assert.ok(events.every((found) => found.length > 0))
+  for (const { transactionHash } of events.flat()) {
+    const { input } = await chain.getTransaction({ hash: transactionHash })
     assert.ok(!Buffer.from(input.slice(2), 'hex').toString('latin1').includes('example'))
+  }
+  const claims = new Set(events[1]!.map(({ transactionHash }) => transactionHash))
+  for (const { transactionHash } of events[0]!.filter((opened) => !claims.has(opened.transactionHash))) {
+    assert.equal((await chain.getTransaction({ hash: transactionHash })).from.toLowerCase(), relay)
   }
 })
 
@@ -236,5 +271,5 @@ test('a message for a claim stops working when it is too old', async () => {
   const { client, deployment } = localnet
   const draft = await client.prepareEmailClaim(casey, 'sam@example.com')
   await createTestClient({ mode: 'anvil', transport: http(deployment.rpcUrl) }).mine({ blocks: 257 })
-  await assert.rejects(client.claimEmail(draft, '', async () => '0x'), { code: 'CLAIM_EXPIRED' })
+  await assert.rejects(client.claimEmail(casey, draft, '', async () => '0x'), revertsWith('ClaimCodeExpired'))
 })

@@ -17,6 +17,7 @@
     "circuit:build": "npm run build --workspace=@opidex/email-proof",
     "localnet:setup": "node --env-file-if-exists=.env scripts/localnet/setup.ts",
     "localnet:verify": "node --test scripts/localnet/*.test.ts",
+    "localnet:email-test": "node --env-file-if-exists=.env.email scripts/localnet/run-email-test.ts",
     "test": "npm run test --workspaces --if-present && npm run localnet:verify",
     "test:e2e": "playwright test",
     "typecheck": "tsc -p tsconfig.json && npm run typecheck --workspace=@opidex/web"
@@ -31,9 +32,11 @@
     "@opidex/email-proof": "0.1.0",
     "@opidex/protocol": "0.1.0",
     "@playwright/test": "^1.55.0",
+    "@types/imapflow": "^1.0.23",
     "@types/node": "^22.0.0",
     "@types/nodemailer": "^8.0.2",
     "arlocal": "1.1.66",
+    "imapflow": "^2.16.0",
     "nodemailer": "^11.4.1",
     "typescript": "~5.9.0",
     "viem": "^2.58.0"

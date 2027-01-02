@@ -83,11 +83,6 @@ export const opidexAbi = [
   },
   {
     "inputs": [],
-    "name": "InvalidEmailClaim",
-    "type": "error"
-  },
-  {
-    "inputs": [],
     "name": "InvalidEmailProfile",
     "type": "error"
   },
@@ -188,10 +183,10 @@ export const opidexAbi = [
         "type": "bytes32"
       },
       {
-        "indexed": false,
-        "internalType": "bytes32",
-        "name": "commitment",
-        "type": "bytes32"
+        "indexed": true,
+        "internalType": "address",
+        "name": "owner",
+        "type": "address"
       },
       {
         "indexed": false,
@@ -217,25 +212,6 @@ export const opidexAbi = [
         "internalType": "bytes32",
         "name": "emailId",
         "type": "bytes32"
-      },
-      {
-        "indexed": true,
-        "internalType": "address",
-        "name": "owner",
-        "type": "address"
-      }
-    ],
-    "name": "EmailLinkPublished",
-    "type": "event"
-  },
-  {
-    "anonymous": false,
-    "inputs": [
-      {
-        "indexed": true,
-        "internalType": "bytes32",
-        "name": "emailId",
-        "type": "bytes32"
       }
     ],
     "name": "EmailProfileOpened",
@@ -251,10 +227,10 @@ export const opidexAbi = [
         "type": "bytes32"
       },
       {
-        "indexed": false,
-        "internalType": "uint64",
-        "name": "claimNumber",
-        "type": "uint64"
+        "indexed": true,
+        "internalType": "address",
+        "name": "owner",
+        "type": "address"
       }
     ],
     "name": "EmailReleased",
@@ -419,9 +395,9 @@ export const opidexAbi = [
         "type": "bytes32"
       },
       {
-        "internalType": "bytes32",
-        "name": "commitment",
-        "type": "bytes32"
+        "internalType": "address",
+        "name": "owner",
+        "type": "address"
       },
       {
         "internalType": "uint64",
@@ -452,11 +428,6 @@ export const opidexAbi = [
           {
             "internalType": "bytes32",
             "name": "emailId",
-            "type": "bytes32"
-          },
-          {
-            "internalType": "bytes32",
-            "name": "commitment",
             "type": "bytes32"
           },
           {
@@ -597,19 +568,14 @@ export const opidexAbi = [
             "type": "uint64"
           },
           {
-            "internalType": "bytes32",
-            "name": "commitment",
-            "type": "bytes32"
+            "internalType": "address",
+            "name": "owner",
+            "type": "address"
           },
           {
             "internalType": "uint64",
             "name": "linkExpiresAt",
             "type": "uint64"
-          },
-          {
-            "internalType": "address",
-            "name": "publicOwner",
-            "type": "address"
           }
         ],
         "internalType": "struct Opidex.EmailProfile",
@@ -718,19 +684,14 @@ export const opidexAbi = [
             "type": "uint64"
           },
           {
-            "internalType": "bytes32",
-            "name": "commitment",
-            "type": "bytes32"
+            "internalType": "address",
+            "name": "owner",
+            "type": "address"
           },
           {
             "internalType": "uint64",
             "name": "linkExpiresAt",
             "type": "uint64"
-          },
-          {
-            "internalType": "address",
-            "name": "publicOwner",
-            "type": "address"
           }
         ],
         "internalType": "struct Opidex.EmailProfile[]",
@@ -780,6 +741,52 @@ export const opidexAbi = [
           }
         ],
         "internalType": "struct Opidex.Entity[]",
+        "name": "page",
+        "type": "tuple[]"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "owner",
+        "type": "address"
+      },
+      {
+        "internalType": "uint256",
+        "name": "offset",
+        "type": "uint256"
+      },
+      {
+        "internalType": "uint256",
+        "name": "limit",
+        "type": "uint256"
+      }
+    ],
+    "name": "listHeldEmails",
+    "outputs": [
+      {
+        "components": [
+          {
+            "internalType": "bytes32",
+            "name": "id",
+            "type": "bytes32"
+          },
+          {
+            "internalType": "uint64",
+            "name": "reviewCount",
+            "type": "uint64"
+          },
+          {
+            "internalType": "uint64",
+            "name": "linkExpiresAt",
+            "type": "uint64"
+          }
+        ],
+        "internalType": "struct Opidex.HeldEmail[]",
         "name": "page",
         "type": "tuple[]"
       }
@@ -926,29 +933,6 @@ export const opidexAbi = [
   {
     "inputs": [
       {
-        "internalType": "bytes32",
-        "name": "emailId",
-        "type": "bytes32"
-      },
-      {
-        "internalType": "bytes32",
-        "name": "salt",
-        "type": "bytes32"
-      },
-      {
-        "internalType": "bytes32",
-        "name": "releaseLock",
-        "type": "bytes32"
-      }
-    ],
-    "name": "publishEmailLink",
-    "outputs": [],
-    "stateMutability": "nonpayable",
-    "type": "function"
-  },
-  {
-    "inputs": [
-      {
         "internalType": "string",
         "name": "handle",
         "type": "string"
@@ -964,16 +948,6 @@ export const opidexAbi = [
       {
         "internalType": "bytes32",
         "name": "emailId",
-        "type": "bytes32"
-      },
-      {
-        "internalType": "bytes32",
-        "name": "ownerHash",
-        "type": "bytes32"
-      },
-      {
-        "internalType": "bytes32",
-        "name": "releaseKey",
         "type": "bytes32"
       }
     ],

@@ -17,7 +17,7 @@ import {
 } from '@opidex/attestor'
 import { compileOpidex, deployEmailVerifier, type CompiledContract } from '@opidex/contracts/compile'
 import { keyRegistryRoot } from '@opidex/email-proof'
-import { entityIdFor, environmentSalt, OpidexClient, type Deployment } from '@opidex/protocol'
+import { entityIdFor, environmentSalt, OpidexClient, type Deployment, type SigningKey } from '@opidex/protocol'
 import { createPublicClient, createWalletClient, http } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { createMailServer, LocalMail, type Mailbox } from './mail.ts'
@@ -44,6 +44,10 @@ export interface LocalnetOptions {
   mailPort: number
   /** Wiped on start, so localnets that run at the same time need different directories. */
   arweaveDirectory: string
+  /** Keys of real mail providers, trusted next to those of the localnet mail server. */
+  signingKeys?: readonly SigningKey[]
+  /** Mocked payments besides those in the fixtures. */
+  transactions?: readonly SourceTransaction[]
 }
 
 /** Starts both chains and the attestor, deploys the contract, and opens a profile for the first two merchants. */
@@ -86,7 +90,7 @@ export async function startLocalnet(options: LocalnetOptions): Promise<Localnet>
     const environment = environmentSalt('localnet')
     const mailboxes = JSON.parse(await readFile(MAILBOXES, 'utf8')) as Mailbox[]
     const mail = await LocalMail.start(mailboxes)
-    const { signingKeys } = mail
+    const signingKeys = [...mail.signingKeys, ...(options.signingKeys ?? [])]
     const [emailVerifier, keyRoot] = await Promise.all([deployEmailVerifier(deploy), keyRegistryRoot(signingKeys)])
     const contractAddress = await deploy(compileOpidex(), [signer.address, emailVerifier, keyRoot, environment])
 
@@ -101,6 +105,7 @@ export async function startLocalnet(options: LocalnetOptions): Promise<Localnet>
       merchants: Merchant[]
       transactions: SourceTransaction[]
     }
+    transactions.push(...(options.transactions ?? []))
     const source = new MockPaymentSource(merchants, transactions)
     // Like the attestor key, this lasts only as long as the local chain it belongs to.
     const emailId = createEmailHasher(randomBytes(32))

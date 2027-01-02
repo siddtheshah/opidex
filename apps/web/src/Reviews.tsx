@@ -1,6 +1,5 @@
 import { ProofType, REVIEW_LIMITS, type OpidexClient, type PublishedReview, type ReviewInput } from '@opidex/protocol'
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import type { Hex } from 'viem'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import type { Wallet } from './App.tsx'
 import { describeError, formatAmount, formatDate } from './format.ts'
 
@@ -10,19 +9,24 @@ const PROOF_LABELS: Record<ProofType, string> = {
   [ProofType.OnChainPayment]: 'On-chain payment',
 }
 
-/** Loads the reviews of a business or email profile, newest first. */
-export function useReviews(client: OpidexClient, profileId: Hex) {
+/** Loads the reviews of a profile, newest first. `read` must keep its identity between renders. */
+export function useReviews(read: () => Promise<PublishedReview[]>) {
   const [reviews, setReviews] = useState<PublishedReview[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const lastLoad = useRef(0)
 
   const load = useCallback(async () => {
+    // A slow load must not replace a newer one.
+    const turn = ++lastLoad.current
     try {
-      setReviews((await client.listReviews(profileId)).reverse())
+      const loaded = (await read()).reverse()
+      if (turn !== lastLoad.current) return
+      setReviews(loaded)
       setLoadError(null)
     } catch (cause) {
-      setLoadError(describeError(cause))
+      if (turn === lastLoad.current) setLoadError(describeError(cause))
     }
-  }, [client, profileId])
+  }, [read])
 
   useEffect(() => {
     void load()

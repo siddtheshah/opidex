@@ -1,6 +1,6 @@
-import type { EmailClaimDraft, EmailProfile, OpidexClient } from '@opidex/protocol'
-import { useRef, useState, type FormEvent } from 'react'
-import type { Hex } from 'viem'
+import type { ClaimedProfile, EmailClaimDraft, EmailProfile, OpidexClient } from '@opidex/protocol'
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import type { Address, Hex } from 'viem'
 import type { Wallet } from './App.tsx'
 import { sendLocalMail, proveEmail } from './email-claim.ts'
 import { complaints, describeError, formatDate } from './format.ts'
@@ -17,8 +17,8 @@ interface Found {
   email: string
   emailId: Hex
   profile: EmailProfile | null
-  /** Every email profile that the same public owner shows, this one included. */
-  ownerProfiles: EmailProfile[]
+  /** The registered profile that holds this email. */
+  holder: ClaimedProfile | null
 }
 
 /** Finds, creates and claims profiles that belong to an email account. */
@@ -26,11 +26,10 @@ export function EmailProfiles({ client, wallet, busy, setBusy }: Props) {
   const [email, setEmail] = useState('')
   const [draft, setDraft] = useState<EmailClaimDraft | null>(null)
   const [found, setFound] = useState<Found | null>(null)
-  const [mine, setMine] = useState<EmailProfile[] | null>(null)
+  const [mine, setMine] = useState<ClaimedProfile | null>(null)
   // Emails are not public, so only ones typed on this page can be shown beside their profile.
   const [names, setNames] = useState<ReadonlyMap<Hex, string>>(new Map())
   const lastShow = useRef(0)
-  const [confirming, setConfirming] = useState<Hex | null>(null)
   const [result, setResult] = useState<{ error: boolean; message: string } | null>(null)
 
   async function run(action: () => Promise<void>, success?: string, refresh?: () => Promise<void>) {
@@ -58,18 +57,24 @@ export function EmailProfiles({ client, wallet, busy, setBusy }: Props) {
     const turn = ++lastShow.current
     try {
       const { emailId, profile } = await client.lookUpEmail(target)
-      const owner = profile?.claim?.publicOwner
-      const ownerProfiles = owner ? await client.listPublicEmails(owner.address) : []
+      const owner = profile?.claim?.owner
+      const holder = owner ? await client.getClaimedProfile(owner.address) : null
       if (turn !== lastShow.current) return
       setNames((known) => new Map(known).set(emailId, target))
-      setFound({ email: target, emailId, profile, ownerProfiles })
+      setFound({ email: target, emailId, profile, holder })
     } catch (cause) {
       if (turn === lastShow.current) throw cause
     }
   }
 
+  const loadMine = useCallback(async () => setMine(await client.getClaimedProfile(wallet.address)), [client, wallet.address])
+
+  useEffect(() => {
+    if (wallet.handle) loadMine().catch((cause: unknown) => setResult({ error: true, message: describeError(cause) }))
+  }, [loadMine, wallet.handle])
+
   async function reload() {
-    setMine(await client.listClaimedEmails(wallet.address))
+    await loadMine()
     if (found) await show(found.email)
   }
 
@@ -93,33 +98,17 @@ export function EmailProfiles({ client, wallet, busy, setBusy }: Props) {
   const claim = (started: EmailClaimDraft, message: string) =>
     run(
       async () => {
-        await client.claimEmail(started, message, (sent, about) => proveEmail(client.deployment.signingKeys, sent, about))
+        await client.claimEmail(wallet.address, started, message, (sent, about) => proveEmail(client.deployment.signingKeys, sent, about))
         setDraft(null)
       },
-      'Your profile holds this email account for the next year. Your handle is not shown on it.',
+      'Your profile holds this email account and its complaints for the next year.',
       reload,
     )
 
   const release = (id: Hex) =>
-    run(() => client.releaseEmail(wallet.address, id), 'Email account released. Its profile is unclaimed again.', reload)
+    run(() => client.releaseEmail(wallet.address, id), 'Email account released. Its complaints so far still count for your profile.', reload)
 
-  const publish = (id: Hex) =>
-    run(
-      async () => {
-        await client.publishEmailLink(wallet.address, id)
-        setConfirming(null)
-      },
-      'Your handle is now shown on this profile.',
-      reload,
-    )
-
-  const foundClaim = found?.profile?.claim
-  // A public owner is known at once. A hidden one is known only after the wallet has looked for its claims.
-  // Commitments are compared, because someone else may have claimed the same profile since then.
-  const isMine =
-    !!foundClaim &&
-    (foundClaim.publicOwner?.address === wallet.address ||
-      mine?.some(({ claim }) => claim?.commitment === foundClaim.commitment))
+  const isMine = found?.holder?.address === wallet.address
 
   return (
     <section aria-label="Email profiles">
@@ -154,7 +143,8 @@ export function EmailProfiles({ client, wallet, busy, setBusy }: Props) {
           <h3>{found.email}</h3>
           {found.profile ? (
             <p>
-              {describeClaim(found.profile)} · {complaints(found.profile.reviewCount)}
+              {found.holder ? `Claimed by @${found.holder.handle}` : 'Unclaimed'} ·{' '}
+              {complaints((found.holder ?? found.profile).reviewCount)}
             </p>
           ) : (
             <>
@@ -167,23 +157,18 @@ export function EmailProfiles({ client, wallet, busy, setBusy }: Props) {
               </button>
             </>
           )}
-          {found.ownerProfiles.length > 1 && (
+          {found.holder && found.holder.emails.length > 1 && (
             <p className="muted">
-              This owner shows {found.ownerProfiles.length} email profiles, with{' '}
-              {complaints(found.ownerProfiles.reduce((sum, { reviewCount }) => sum + reviewCount, 0))} in total.
+              This profile holds {found.holder.emails.length} email accounts. Their complaints count together.
             </p>
           )}
-          {isMine && (
-            <p className="muted">
-              Your profile holds this email account.
-              {foundClaim?.publicOwner && ' Renewing hides your handle until you make it public again.'}
-            </p>
-          )}
+          {isMine && <p className="muted">Your profile holds this email account.</p>}
           {wallet.handle ? (
             draft ? (
               <ClaimForm
                 key={draft.claimCode}
                 draft={draft}
+                handle={wallet.handle}
                 busy={busy}
                 run={run}
                 onProve={(message) => claim(draft, message)}
@@ -191,7 +176,7 @@ export function EmailProfiles({ client, wallet, busy, setBusy }: Props) {
               />
             ) : (
               <button className="primary" disabled={busy} onClick={() => void startClaim(found.email)}>
-                {isMine ? 'Renew for a year' : foundClaim ? 'Is this yours? Claim or renew' : 'Is this yours? Claim it'}
+                {isMine ? 'Renew for a year' : 'Is this yours? Claim it'}
               </button>
             )
           ) : (
@@ -208,6 +193,7 @@ export function EmailProfiles({ client, wallet, busy, setBusy }: Props) {
           setBusy={setBusy}
           email={found.email}
           emailId={found.emailId}
+          holder={found.holder?.address}
           onPublished={() => show(found.email).catch((cause: unknown) =>
             setResult({ error: true, message: `This page could not update. Reload to see your complaint. (${describeError(cause)})` }),
           )}
@@ -217,46 +203,16 @@ export function EmailProfiles({ client, wallet, busy, setBusy }: Props) {
       {wallet.handle && (
         <>
           <h3>Your email accounts</h3>
-          {!mine && (
-            <button className="link" disabled={busy} onClick={() => void run(reload)}>
-              Show the ones I claimed
-            </button>
-          )}
-          {mine?.length === 0 && <p className="muted">You have not claimed any email accounts.</p>}
-          {mine?.map((profile) => (
-            <article className="card" key={profile.id} aria-label="Claimed email">
-              <strong>{names.get(profile.id) ?? `Email profile ${profile.id.slice(2, 10)}`}</strong>
+          {mine?.emails.length === 0 && <p className="muted">You have not claimed any email accounts.</p>}
+          {mine?.emails.map(({ id, reviewCount, expiresAt }) => (
+            <article className="card" key={id} aria-label="Claimed email">
+              <strong>{names.get(id) ?? `Email profile ${id.slice(2, 10)}`}</strong>
               <p className="muted">
-                {profile.claim?.publicOwner ? 'Shown under your handle' : 'Handle not shown'} ·{' '}
-                {complaints(profile.reviewCount)} · find it above to renew by {formatDate(profile.claim!.expiresAt)}
+                {complaints(reviewCount)} · find it above to renew by {formatDate(expiresAt)}
               </p>
-              {confirming === profile.id ? (
-                <>
-                  <p>
-                    Everyone will see that @{wallet.handle} holds this email profile. The record of it can never be
-                    removed.
-                  </p>
-                  <div className="actions">
-                    <button className="primary" disabled={busy} onClick={() => void publish(profile.id)}>
-                      Show my handle permanently
-                    </button>
-                    <button className="link" disabled={busy} onClick={() => setConfirming(null)}>
-                      Keep it hidden
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <div className="actions">
-                  {!profile.claim?.publicOwner && (
-                    <button className="link" disabled={busy} onClick={() => setConfirming(profile.id)}>
-                      Make public
-                    </button>
-                  )}
-                  <button className="link" disabled={busy} onClick={() => void release(profile.id)}>
-                    Release
-                  </button>
-                </div>
-              )}
+              <button className="link" disabled={busy} onClick={() => void release(id)}>
+                Release
+              </button>
             </article>
           ))}
         </>
@@ -267,6 +223,7 @@ export function EmailProfiles({ client, wallet, busy, setBusy }: Props) {
 
 interface ClaimProps {
   draft: EmailClaimDraft
+  handle: string
   busy: boolean
   run(action: () => Promise<void>): Promise<void>
   onProve(message: string): Promise<void>
@@ -275,13 +232,17 @@ interface ClaimProps {
 }
 
 /** Asks for a message from the email account. Its mail provider's signature on it is what proves control. */
-function ClaimForm({ draft, busy, run, onProve, onRestart }: ClaimProps) {
+function ClaimForm({ draft, handle, busy, run, onProve, onRestart }: ClaimProps) {
   const [password, setPassword] = useState('')
   const [message, setMessage] = useState('')
 
   const send = (event: FormEvent) => {
     event.preventDefault()
     void run(async () => setMessage(await sendLocalMail(draft, password)))
+  }
+  const open = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    if (file) void run(async () => setMessage(await file.text()))
   }
   const prove = (event: FormEvent) => {
     event.preventDefault()
@@ -291,7 +252,11 @@ function ClaimForm({ draft, busy, run, onProve, onRestart }: ClaimProps) {
   return (
     <section aria-label="Claim this email account">
       <h4>1. Send a message from {draft.email}</h4>
-      <p>It can go to any mailbox. The subject must be exactly this. It works only for this claim, and only for a short time:</p>
+      <p>
+        Send it to a mailbox at another provider, and use the copy that arrives there. Some providers, such as Gmail, do
+        not sign messages that you send to yourself. The subject must be exactly this. It works only for this claim, and
+        only for a short time:
+      </p>
       <p>
         <code aria-label="Subject">{draft.subject}</code>
       </p>
@@ -323,9 +288,17 @@ function ClaimForm({ draft, busy, run, onProve, onRestart }: ClaimProps) {
             spellCheck={false}
           />
         </label>
+        <label>
+          Or choose the downloaded message
+          <input type="file" accept=".eml,.txt,message/rfc822,text/plain" onChange={open} />
+        </label>
         <p className="muted">
-          Your browser turns it into a proof, which can take a minute. The message stays on this device. The proof shows
-          that this email account made this claim, but not who claimed it.
+          Your browser turns it into a proof, which can take a minute. The message stays on this device.
+        </p>
+        <p>
+          Claiming is public and stays in the chain's history. Anyone who looks up this email will find @{handle}, with the
+          complaints about all of your email accounts. Complaints that this email has or gets while you hold it stay on your
+          profile, even if you release it.
         </p>
         <div className="actions">
           <button className="primary" disabled={busy}>
@@ -343,12 +316,15 @@ function ClaimForm({ draft, busy, run, onProve, onRestart }: ClaimProps) {
 interface ComplaintProps extends Props {
   email: string
   emailId: Hex
+  holder: Address | undefined
   onPublished(): Promise<void>
 }
 
-/** Complaints belong to the profile, so they are here before anyone claims it and stay after someone does. */
-function EmailComplaints({ client, wallet, busy, setBusy, email, emailId, onPublished }: ComplaintProps) {
-  const { reviews, loadError, load } = useReviews(client, emailId)
+/** Shows every complaint about the profile that holds the email, or about the email alone while it is unclaimed. */
+function EmailComplaints({ client, wallet, busy, setBusy, email, emailId, holder, onPublished }: ComplaintProps) {
+  const { reviews, loadError, load } = useReviews(
+    useCallback(() => (holder ? client.listProfileReviews(holder) : client.listReviews(emailId)), [client, holder, emailId]),
+  )
   return (
     <>
       <ReviewForm
@@ -362,9 +338,4 @@ function EmailComplaints({ client, wallet, busy, setBusy, email, emailId, onPubl
       <ReviewList client={client} reviews={reviews} loadError={loadError} />
     </>
   )
-}
-
-function describeClaim({ claim }: EmailProfile): string {
-  if (!claim) return 'Unclaimed'
-  return claim.publicOwner ? `Claimed by @${claim.publicOwner.handle}` : 'Claimed, owner hidden'
 }
