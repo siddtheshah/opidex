@@ -109,6 +109,7 @@ Businesses can publish totals, but a person's spending must never become traceab
 ## 3. Post reviews
 
 - [x] [Completed: Claude-Profiles] Let a complaint name its payee by email, and create the unclaimed profile if there is none. Whoever claims the profile takes over its reviews.
+- [ ] [Claimed: Claude-Reviews | Deadline: 2027-01-02T03:37:47Z] Require a payment report for every review, from a profile that holds the email that paid. Refuse reviews between two emails of one profile, stop publishing the exact amount and date, and find the right report after a correction is undone.
 - [ ] Resume a submission that failed after the Arweave upload. Reuse the stored text and keep the customer's draft.
 - [ ] Apply the refund decision, including payments refunded after a review is posted. *Needs: Refunds.*
 - [ ] Limit each payment to one relayed upload, and add rate limits to the attestor.
