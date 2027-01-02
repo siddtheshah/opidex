@@ -1,5 +1,6 @@
 import { ProofType } from './attestation.ts'
 import { ProfileKind, type ProfileTotals } from './client.ts'
+import { complaintScore, type Amounts } from './score.ts'
 
 /** Amounts add up only within one currency, and mocked payments stay apart from real ones. */
 export interface AmountKind {
@@ -13,33 +14,23 @@ export interface ProfileSearch {
   kind?: ProfileKind
   minReviews?: number
   maxReviews?: number
-  /** Keeps only profiles whose complaint rate is known and not higher, such as 0.05 for 5%. */
-  maxRate?: number
-  /** Rates are compared within one kind of amount. Without it, every rate is unknown. */
-  amounts?: AmountKind
-  order: 'lowest rate' | 'highest rate' | 'most' | 'fewest'
+  /** Such as 0.05 for 5%. */
+  maxScore?: number
+  /** Scores are compared within one kind of amount. */
+  amounts: AmountKind
+  order: 'best' | 'worst' | 'most' | 'fewest'
 }
 
 /** The rounded amounts of a profile's reviewed payments and of the sales it paid a fee to count, in minor units. */
-export function amountsOf({ totals }: ProfileTotals, { currency, mocked }: AmountKind): { reviewed: bigint; volume: bigint } {
+export function amountsOf({ totals }: ProfileTotals, { currency, mocked }: AmountKind): Amounts {
   const matching = totals.filter(
     (total) => total.currency === currency && (total.proofType === ProofType.MockTransaction) === mocked,
   )
   return {
+    currency,
     reviewed: matching.reduce((sum, { reviewed }) => sum + reviewed, 0n),
     volume: matching.reduce((sum, { volume }) => sum + volume, 0n),
   }
-}
-
-/**
- * The review score: the share of counted sales, by amount, that got a complaint. Lower is better.
- *
- * Complaints without any counted sales give Infinity, the worst rate, so a seller gains nothing by not paying the fee.
- * With neither there is nothing to judge, which gives null. A seller who counts only some sales can be above 1.
- */
-export function complaintRate({ reviewed, volume }: { reviewed: bigint; volume: bigint }): number | null {
-  if (volume === 0n) return reviewed === 0n ? null : Infinity
-  return Number(reviewed) / Number(volume)
 }
 
 /** The kinds of amount that any of these profiles has, real payments first, then by currency. */
@@ -56,32 +47,29 @@ export function amountKindsOf(profiles: readonly ProfileTotals[]): AmountKind[] 
 
 /** Filters and sorts profiles on the reader's device. */
 export function searchProfiles(profiles: readonly ProfileTotals[], search: ProfileSearch): ProfileTotals[] {
-  const { kind, minReviews = 0, maxReviews = Infinity, maxRate, amounts, order } = search
+  const { kind, minReviews = 0, maxReviews = Infinity, maxScore = Infinity, amounts, order } = search
   const text = search.text?.trim().toLowerCase() ?? ''
   const label = ({ kind, name }: ProfileTotals) => (kind === ProfileKind.Registered ? `@${name}` : (name ?? '')).toLowerCase()
-  const found = profiles
+  // Sorting is stable, so profiles that compare equal stay in the order of the contract.
+  return profiles
     .map((profile) => {
-      const found = amounts ? amountsOf(profile, amounts) : { reviewed: 0n, volume: 0n }
-      return { profile, ...found, rate: complaintRate(found) }
+      const found = amountsOf(profile, amounts)
+      return { profile, ...found, score: complaintScore(found) }
     })
     .filter(
-      ({ profile, rate }) =>
+      ({ profile, score }) =>
         label(profile).includes(text) &&
         (kind === undefined || profile.kind === kind) &&
         profile.reviewCount >= minReviews &&
         profile.reviewCount <= maxReviews &&
-        (maxRate === undefined || (rate !== null && rate <= maxRate)),
+        score <= maxScore,
     )
-  // Sorting is stable, so profiles that compare equal stay in the order of the contract.
-  return found
     .sort((a, b) => {
       if (order === 'most') return b.profile.reviewCount - a.profile.reviewCount
       if (order === 'fewest') return a.profile.reviewCount - b.profile.reviewCount
-      // Profiles with nothing to judge come last either way.
-      if (a.rate === null || b.rate === null) return Number(a.rate === null) - Number(b.rate === null)
-      // Among equal rates, the one with more money behind it comes first.
-      if (a.rate === b.rate) return compare(b.volume, a.volume) || compare(b.reviewed, a.reviewed)
-      return (a.rate < b.rate ? -1 : 1) * (order === 'lowest rate' ? 1 : -1)
+      // Rounding can make very similar scores equal. Then fewer complaints are better, and then more sales.
+      const better = a.score - b.score || compare(a.reviewed, b.reviewed) || compare(b.volume, a.volume)
+      return order === 'best' ? better : -better
     })
     .map(({ profile }) => profile)
 }

@@ -30,7 +30,7 @@ These need a human answer. Tasks that depend on one name it.
 - [ ] **Seller replies**: may a business answer a review, and where is the answer stored?
 - [x] **Signing keys**: Opidex manages the list of email signing keys first, with 7 days' notice. Independent signers take over before full launch. See [ADR 0004](contracts/opidex/adrs/0004-linked-transaction-accounts.md).
 - [ ] **Reviews of customers**: may a business review a private person, and who can see it? See [ADR 0005](contracts/opidex/adrs/0005-symmetric-review-tickets.md).
-- [x] **Volume fee**: sales count towards a seller's score only after the seller pays a fee on them. See [ADR 0015](contracts/opidex/adrs/0015-profile-index-and-complaint-rate.md).
+- [x] **Volume fee**: sales count towards a seller's score only after the seller pays a fee on them. See [ADR 0015](contracts/opidex/adrs/0015-profile-index-and-score.md).
 - [ ] **Posting fees**: what rate does a seller pay to count volume, and is it the same for card and on-chain payments? Localnet uses 5% as a placeholder. See [ADR 0006](contracts/opidex/adrs/0006-privacy-and-anonymity.md).
 
 ## Done: localnet proof of concept
@@ -101,7 +101,7 @@ The biggest unknown is whether a Stripe receipt proves the merchant, amount and 
 - [ ] Make receipt proofs in the web app, with progress and the 67 MB of public points.
 - [ ] Accept receipts from sellers whose names have letters outside ASCII, `=` or double spaces. The subject writes them differently.
 - [ ] Find out which currency "$" means on a receipt.
-- [ ] Leave payments between two emails of one profile out of counted volume. They cost the same fee as any invented sale, see [ADR 0015](contracts/opidex/adrs/0015-profile-index-and-complaint-rate.md).
+- [ ] Leave payments between two emails of one profile out of counted volume. They cost the same fee as any invented sale, see [ADR 0015](contracts/opidex/adrs/0015-profile-index-and-score.md).
 - [ ] Add on-chain payments as a source. Label them separately from card payments.
 
 ### Volume
@@ -155,8 +155,9 @@ See [ADR 0006](contracts/opidex/adrs/0006-privacy-and-anonymity.md).
 
 The review score comes from complaints compared with transactions, never from star ratings. See [ADR 0003](contracts/opidex/adrs/0003-negative-only-through-ranking.md).
 
-- [x] [Completed: Claude-Search] Count a seller's sales towards their complaint rate for a burned fee, and rank by that rate. See [ADR 0015](contracts/opidex/adrs/0015-profile-index-and-complaint-rate.md).
-- [ ] Adjust the complaint rate for sample size. One complaint in 2 sales must not rank like 500 in 1,000. Publish the formula and test edge cases. It has to compare amounts, because the fee covers amounts only.
+- [x] [Completed: Claude-Search] Count a seller's sales towards their score for a burned fee. See [ADR 0015](contracts/opidex/adrs/0015-profile-index-and-score.md).
+- [x] [Completed: Claude-Search] Combine complaint rate and sales volume in one score, so that one complaint in 2 sales does not rank like 500 in 1,000. Publish the formula and test edge cases. See [ADR 0015](contracts/opidex/adrs/0015-profile-index-and-score.md).
+- [ ] Choose with real data how much money counts as one observation in the score. It is $100 now. Decide whether one large sale should count for less than many small ones.
 - [ ] Group refunded payments separately: take them out of the counted volume, and keep their reviews visible in a refunded group. *Needs: a proof of refund.*
 - [ ] Compare recent sales and complaints, not only totals of all time.
 - [ ] Later: build an indexer that rebuilds all profiles, reviews and rankings from chain data alone. The on-chain index should be quick enough up to about ten thousand profiles.

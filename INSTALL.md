@@ -54,7 +54,7 @@ To change a port, copy `.env.example` to `.env`. The web app reads the same file
 
 The result is for reviews, after your profile has claimed the email that paid. Dates are relative to the day you start the localnet. Every completed payment can also be reported from the client library, by its customer or its payee.
 
-To see a complaint rate, claim `sam@example.com`, find it under **Email profiles**, and enter its three transaction IDs under **Count your sales**. The fee of 5% and the price of ETH are made up for localnet.
+To see a score, claim `sam@example.com`, find it under **Email profiles**, and enter its three transaction IDs under **Count your sales**. The fee of 5% and the price of ETH are made up for localnet.
 
 Edit [`fixtures/localnet/transactions.json`](fixtures/localnet/transactions.json) and restart the localnet to add more.
 

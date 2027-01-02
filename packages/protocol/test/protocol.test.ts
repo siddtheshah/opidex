@@ -3,12 +3,14 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import test from 'node:test'
+import type { Hex } from 'viem'
 import {
   amountKindsOf,
   amountsOf,
   arweaveIdFromHex,
   arweaveIdToHex,
   complaintRate,
+  complaintScore,
   deadlineOf,
   deadlineWeekFor,
   decodeCurrency,
@@ -28,6 +30,7 @@ import {
   roundAmount,
   SEALED_REPORT_BYTES,
   searchProfiles,
+  type ScoreUnits,
   type ProfileTotals,
   type ProfileSearch,
   sealReport,
@@ -161,7 +164,7 @@ test('reviews close 60 days after the payment, at the end of that week', () => {
   }
 })
 
-test('profiles are searched by complaint rate, without mixing currencies or mocked payments', () => {
+test('profiles are searched by score, without mixing currencies or mocked payments', () => {
   const total = (reviewCount: number, reviewed: bigint, volume: bigint, currency = 'USD', proofType: ProofType = ProofType.StripeReceipt) =>
     ({ reviewCount, reviewed, volume, currency, proofType })
   const profile = (id: string, name: string | null, kind: ProfileKind, ...totals: ProfileTotals['totals']): ProfileTotals =>
@@ -180,20 +183,118 @@ test('profiles are searched by complaint rate, without mixing currencies or mock
   ]
   const amounts = { currency: 'USD', mocked: false }
   const find = (search: Partial<ProfileSearch>) =>
-    searchProfiles(profiles, { order: 'lowest rate', amounts, ...search }).map(({ id }) => id.slice(2)).join('')
-  // Without counted sales, any complaint is the worst rate. Without complaints either, a profile comes last both ways.
-  assert.equal(find({}), '6513724')
-  assert.equal(find({ order: 'highest rate' }), '7231654')
-  assert.equal(find({ maxRate: 0.05 }), '651')
-  assert.equal(find({ amounts: { currency: 'EUR', mocked: false }, maxRate: 1 }), '1')
-  assert.equal(find({ amounts: { currency: 'USD', mocked: true }, maxRate: Infinity }), '3')
+    searchProfiles(profiles, { order: 'best', amounts, ...search }).map(({ id }) => id.slice(2)).join('')
+  // A profile without any record starts at 57.7%. Complaints without counted sales are worse, and worse the larger they are.
+  assert.equal(find({}), '6135427')
+  assert.equal(find({ order: 'worst' }), '7245316')
+  assert.equal(find({ maxScore: 0.2 }), '6')
+  // In euros, only the first profile has a record, and all of it is complaints.
+  assert.equal(find({ amounts: { currency: 'EUR', mocked: false } }).at(-1), '1')
+  assert.equal(find({ amounts: { currency: 'USD', mocked: true } }).at(-1), '3')
   assert.equal(find({ order: 'most' }), '3127456')
   assert.equal(find({ order: 'fewest' }), '4562713')
   assert.equal(find({ text: ' NORTH ' }), '13')
   assert.equal(find({ text: '@north' }), '3')
   assert.equal(find({ text: 'null' }), '')
   assert.equal(find({ kind: Business }), '14')
-  assert.equal(find({ minReviews: 1, maxReviews: 3 }), '172')
-  assert.equal(complaintRate(amountsOf(profiles[0]!, amounts)), 0.03)
+  assert.equal(find({ minReviews: 1, maxReviews: 3 }), '127')
+  assert.deepEqual(amountsOf(profiles[0]!, amounts), { currency: 'USD', reviewed: 300n, volume: 10_000n })
   assert.deepEqual(amountKindsOf(profiles), [{ currency: 'EUR', mocked: false }, amounts, { currency: 'USD', mocked: true }])
+})
+
+const dollars = (reviewed: bigint, volume: bigint) => ({ currency: 'USD', reviewed, volume })
+
+test('the score joins complaint rate and sales smoothly', () => {
+  // In observations of $100.
+  const score = (complaints: number, sales: number, units?: ScoreUnits) =>
+    complaintScore(dollars(BigInt(complaints * 10_000), BigInt(sales * 10_000)), units)
+  const percent = (complaints: number, sales: number) => `${(score(complaints, sales) * 100).toFixed(2)}%`
+  assert.deepEqual(
+    [percent(0, 0), percent(0, 1), percent(0, 100), percent(0, 1000), percent(1, 100), percent(10, 1000), percent(1000, 10_000)],
+    ['57.74%', '40.82%', '1.38%', '0.14%', '2.39%', '1.15%', '10.01%'],
+  )
+  // Mean and variance of the beta distribution after 50 complaints in 200 sales.
+  const [b, n] = [51, 202]
+  assert.ok(Math.abs(score(50, 200) ** 2 - ((b / n) ** 2 + (b * (n - b)) / (n * n * (n + 1)))) < 1e-12)
+  // Complaints above the counted sales continue without a jump, and end at the worst score.
+  assert.ok(Math.abs(score(10, 10.001) - score(10, 9.999)) < 1e-3)
+  assert.ok(score(10, 10) < score(10, 5) && score(10, 5) < score(10, 0) && score(10, 0) < 1)
+  assert.deepEqual([complaintRate(dollars(5n, 2n)), complaintRate(dollars(1n, 0n))], [2.5, null])
+  assert.ok(score(1, 100, { USD: 100_000n }) > score(1, 100))
+  assert.throws(() => complaintScore({ ...dollars(1n, 2n), currency: 'JPY' }), { message: 'The score has no unit for sales in JPY' })
+})
+
+test('a complaint weighs as much as the payment it is about, and rounding treats complaints and sales alike', () => {
+  const volume = 1_000_000n
+  // One complaint each, about $10, $100 and $1,000 of the same $10,000 in sales.
+  const [small, medium, large] = [1_000n, 10_000n, 100_000n].map((reviewed) => complaintScore(dollars(reviewed, volume)))
+  assert.ok(small! < medium! && medium! < large!)
+  // Ten complaints about $100 weigh the same as one about $1,000, so the number of complaints changes nothing.
+  const totals = (reviewCount: number, reviewed: bigint): ProfileTotals => ({
+    id: '0x1', name: null, kind: ProfileKind.Email, reviewCount,
+    totals: [{ currency: 'USD', proofType: ProofType.StripeReceipt, reviewCount, reviewed, volume }],
+  })
+  const amounts = { currency: 'USD', mocked: false }
+  const [ten, one] = [totals(10, 10n * 10_000n), totals(1, 100_000n)].map((profile) => complaintScore(amountsOf(profile, amounts)))
+  assert.equal(ten, one)
+  // Rounding moves a payment by a third at most, and a seller whose every sale got a complaint still has a rate of 100%.
+  let [exact, rounded] = [0n, 0n]
+  for (let amount = 100n; amount < 10_000n; amount++) {
+    const ratio = Number(roundAmount(amount)) / Number(amount)
+    assert.ok(ratio > 0.66 && ratio < 1.34)
+    exact += amount
+    rounded += roundAmount(amount)
+  }
+  assert.ok(Math.abs(Number(rounded) / Number(exact) - 1) < 0.01)
+  assert.equal(complaintRate(dollars(rounded, rounded)), 1)
+})
+
+test('with the same complaints, more volume always gives a lower score, whatever the unit', () => {
+  // From one cent to a quadrillion dollars, and around the amount in complaints.
+  const scale = Array.from({ length: 18 }, (_, power) => 10n ** BigInt(power)).flatMap((unit) => [unit, 2n * unit, 5n * unit])
+  const id = (volume: bigint): Hex => `0x${volume.toString(16)}`
+  for (const unit of [1n, 10_000n, 10_000_000n]) {
+    for (const reviewed of [0n, ...scale]) {
+      const volumes = [0n, ...scale, reviewed - 1n, reviewed, reviewed + 1n].filter((volume) => volume >= 0n)
+      const sorted = [...new Set(volumes)].sort((a, b) => (a < b ? -1 : 1))
+      let last = { score: Infinity, volume: -1n }
+      for (const volume of sorted) {
+        const score = complaintScore(dollars(reviewed, volume), { USD: unit })
+        const where = `${reviewed} of ${volume}, unit ${unit}`
+        assert.ok(score > 0 && score <= last.score && score <= 1, where)
+        // Beyond the precision of a number, scores can be equal. Everywhere else they must differ.
+        const observations = Number(reviewed) / Number(unit)
+        if (observations < 100 && Number(volume - last.volume) > Number(volume) / 1e3 && Number(volume - last.volume) >= Number(unit) / 1e3) {
+          assert.ok(score < last.score, where)
+        }
+        last = { score, volume }
+      }
+    }
+  }
+  // One more cent never raises it through rounding, and the list puts the larger volume first even if the scores are equal.
+  for (const reviewed of [0n, 1n, 40_000n, 10n ** 12n, 10n ** 15n]) {
+    for (const start of scale) {
+      let last = complaintScore(dollars(reviewed, start))
+      for (let step = 1n; step <= 200n; step++) {
+        const score = complaintScore(dollars(reviewed, start + step))
+        assert.ok(score <= last)
+        last = score
+      }
+      const sellers = [start, start + 2n, start + 1n].map((volume): ProfileTotals => ({
+        id: id(volume), name: null, kind: ProfileKind.Email, reviewCount: 1,
+        totals: [{ currency: 'USD', proofType: ProofType.StripeReceipt, reviewCount: 1, reviewed, volume }],
+      }))
+      const found = searchProfiles(sellers, { order: 'best', amounts: { currency: 'USD', mocked: false } })
+      assert.deepEqual(found.map((seller) => seller.id), [start + 2n, start + 1n, start].map(id))
+    }
+  }
+  // And one more complaint never lowers it.
+  for (const volume of scale) {
+    let last = 0
+    for (const reviewed of [0n, ...scale]) {
+      const score = complaintScore(dollars(reviewed, volume))
+      assert.ok(score >= last && score <= 1)
+      last = score
+    }
+  }
 })

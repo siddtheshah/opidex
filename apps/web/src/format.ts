@@ -1,4 +1,4 @@
-import { amountKindsOf, amountsOf, complaintRate, ProfileKind, type AmountKind, type ProfileTotals } from '@opidex/protocol'
+import { amountKindsOf, amountsOf, complaintRate, complaintScore, ProfileKind, type AmountKind, type ProfileTotals } from '@opidex/protocol'
 import { BaseError, ContractFunctionRevertedError } from 'viem'
 
 const CONTRACT_ERRORS: Record<string, string> = {
@@ -46,17 +46,19 @@ export const amountLabel = ({ currency, mocked }: AmountKind) => `${currency}${m
 
 const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 })
 
-/** Counts the complaints, and compares them with the counted sales in each currency on its own. */
+/** Gives the score in each currency on its own, with the plain rate and the sales behind it. */
 export function summary(profile: ProfileTotals): string {
   const amounts = amountKindsOf([profile]).map((kind) => {
     const found = amountsOf(profile, kind)
+    const score = `score ${percent.format(complaintScore(found))}${kind.mocked ? ' (mocked)' : ''}`
     const rate = complaintRate(found)
-    const mocked = kind.mocked ? ' (mocked)' : ''
     const reviewed = formatAmount(found.reviewed, kind.currency)
-    if (rate === null || rate === Infinity) return `about ${reviewed} in complaints${mocked}, no counted sales`
-    return `${percent.format(rate)} complaint rate: about ${reviewed} of ${formatAmount(found.volume, kind.currency)} in sales${mocked}`
+    return rate === null
+      ? `${score}: about ${reviewed} in complaints, no counted sales`
+      : `${score}: ${percent.format(rate)} complaint rate, about ${reviewed} of ${formatAmount(found.volume, kind.currency)} in sales`
   })
-  return [complaints(profile.reviewCount), ...(amounts.length ? amounts : ['no counted sales'])].join(' · ')
+  const unknown = `score ${percent.format(complaintScore({ currency: '', reviewed: 0n, volume: 0n }))}: no counted sales`
+  return [complaints(profile.reviewCount), ...(amounts.length ? amounts : [unknown])].join(' · ')
 }
 
 export const profileLabel = ({ kind, name, id }: ProfileTotals) =>

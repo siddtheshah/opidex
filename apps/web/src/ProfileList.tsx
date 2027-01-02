@@ -17,19 +17,21 @@ const RANGES: Options<Pick<ProfileSearch, 'minReviews' | 'maxReviews'>> = new Ma
   ['1 or more', { minReviews: 1 }],
   ['5 or more', { minReviews: 5 }],
 ])
-const RATES: Options<number | undefined> = new Map([
-  ['Any rate', undefined],
-  ['1% or less', 0.01],
+const SCORES: Options<number | undefined> = new Map([
+  ['Any score', undefined],
+  ['2% or less', 0.02],
   ['5% or less', 0.05],
-  ['30% or less', 0.3],
+  ['20% or less', 0.2],
 ])
 const ORDERS: Options<ProfileSearch['order']> = new Map([
-  ['Lowest complaint rate', 'lowest rate'],
-  ['Highest complaint rate', 'highest rate'],
+  ['Best score', 'best'],
+  ['Worst score', 'worst'],
   ['Most complaints', 'most'],
   ['Fewest complaints', 'fewest'],
 ])
 
+/** Nobody has a record yet, so every score is the same. */
+const NO_AMOUNTS: AmountKind = { currency: '', mocked: false }
 /** Long lists are cut, so that the page stays quick. Searching still covers every profile. */
 const SHOWN = 50
 
@@ -45,8 +47,8 @@ export function ProfileList({ profiles, busy, hidden, onSelect }: Props) {
   const [text, setText] = useState('')
   const [kind, setKind] = useState('All kinds')
   const [range, setRange] = useState('Any number')
-  const [rate, setRate] = useState('Any rate')
-  const [order, setOrder] = useState('Lowest complaint rate')
+  const [score, setScore] = useState('Any score')
+  const [order, setOrder] = useState('Best score')
   const [chosen, setCurrency] = useState<string | null>(null)
 
   const currencies = useMemo<Options<AmountKind>>(
@@ -57,18 +59,19 @@ export function ProfileList({ profiles, busy, hidden, onSelect }: Props) {
   const found = useMemo(
     () =>
       searchProfiles(profiles, {
-        text, kind: KINDS.get(kind), ...RANGES.get(range), maxRate: RATES.get(rate), amounts: currencies.get(currency), order: ORDERS.get(order)!,
+        text, kind: KINDS.get(kind), ...RANGES.get(range), maxScore: SCORES.get(score), amounts: currencies.get(currency) ?? NO_AMOUNTS, order: ORDERS.get(order)!,
       }),
-    [profiles, text, kind, range, rate, currencies, currency, order],
+    [profiles, text, kind, range, score, currencies, currency, order],
   )
 
   return (
     <section aria-label="Search profiles" hidden={hidden}>
       <h1>Search profiles</h1>
       <p className="muted">
-        Every review is a complaint backed by a payment. One payment, one review. The complaint rate is
-        the share of a seller's counted sales that got a complaint. Sales count once the seller has paid a fee on them.
-        Complaints always count, so complaints without counted sales rank worst.
+        Every review is a complaint backed by a payment. One payment, one review. The score combines a seller's complaint
+        rate with the sales behind it, and lower is better. Each complaint counts by the amount paid, so one about $1,000
+        weighs as much as ten about $100. Sales count once the seller has paid a fee on them, and with the same
+        complaints, more sales always lower the score.
       </p>
       <label>
         Name or handle
@@ -77,8 +80,8 @@ export function ProfileList({ profiles, busy, hidden, onSelect }: Props) {
       <div className="row">
         <Choice label="Kind" options={KINDS} value={kind} onChange={setKind} />
         <Choice label="Complaints" options={RANGES} value={range} onChange={setRange} />
-        <Choice label="Complaint rate" options={RATES} value={rate} onChange={setRate} />
-        {currencies.size > 1 && <Choice label="Rate in" options={currencies} value={currency} onChange={setCurrency} />}
+        <Choice label="Score" options={SCORES} value={score} onChange={setScore} />
+        {currencies.size > 1 && <Choice label="Score in" options={currencies} value={currency} onChange={setCurrency} />}
         <Choice label="Sort by" options={ORDERS} value={order} onChange={setOrder} />
       </div>
       <p className="muted" aria-live="polite">

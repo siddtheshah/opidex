@@ -357,3 +357,10 @@ test('signs one total of rounded sales for each currency, and reports each sale 
     primaryType: 'VolumeStatement', message, signature,
   }))
 })
+
+test('the volume service does not start with a currency that has no score', () => {
+  const { reports } = setupReports()
+  assert.throws(() => new VolumeService({ signer, chainId, contract, reports, weiPerUnit: { JPY: 1n } }), {
+    message: 'The score has no unit for sales in JPY',
+  })
+})

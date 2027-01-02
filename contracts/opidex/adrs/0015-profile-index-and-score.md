@@ -1,4 +1,4 @@
-# ADR 0015: On-chain profile index and complaint rate
+# ADR 0015: On-chain profile index and score
 
 ## Status
 
@@ -6,12 +6,15 @@ Proposed, 2027-01-02. Built for localnet with mocked payments. On that date the 
 
 - A review adds its profile to an on-chain index and updates its totals.
 - A seller pays a fee on sales volume before it counts in the denominator of their score.
+- One score combines the complaint rate smoothly with the sales volume, using a statistical distance and no arbitrary confidence level.
+- With the same complaints, more volume always gives a lower score.
+- Complaints are weighted by the volume they are associated with.
 - Lying cannot be ruled out, but it should cost more than it is worth.
 - Refunded payments should be grouped separately. That is [designed here](#refunds-not-built), not built.
 
 How to do it is proposed here. It differs from earlier records in these parts:
 
-- [ADR 0007](0007-transaction-reports.md): the rate compares amounts instead of numbers of payments, and covers all time instead of a quarter.
+- [ADR 0007](0007-transaction-reports.md): the score compares amounts instead of numbers of payments, and covers all time instead of a quarter.
 - [ADR 0006](0006-privacy-and-anonymity.md): until private volume proofs exist, the attestor adds up the sales. The fee on volume, burned and at one rate for everyone, stays as decided there.
 - [ADR 0013](0013-reviews-from-reports.md): scores do not leave out reviews whose author now holds the reviewed email.
 
@@ -37,24 +40,55 @@ The contract keeps a list of profiles and the totals of each. The page reads the
 
 The contract stores these totals and no score, so the formula can change.
 
-### The complaint rate
+### The score
 
-**Complaint rate = reviewed amount ÷ volume**, within one currency. Lower is better.
+The **complaint rate** is the reviewed amount divided by the volume, within one currency. Alone, it says nothing about how much is behind it: one clean sale and a thousand both give 0%.
 
-| Complaints | Counted volume | Shown as | Place from best to worst |
+**The score is a seller's distance from a perfect record, given what their record shows so far.** It lies between 0% and 100%, and lower is better.
+
+**Every complaint counts by the amount of the payment it is about, never as one complaint.** A complaint about $1,000 weighs as much as ten about $100. Sales count the same way, so both sides of the score use the same unit: $100 of payments is one observation.
+
+1. Before any sale, every true complaint rate p from 0% to 100% is taken as equally likely.
+2. A record with complained amount c and volume v, both in observations, turns this into a beta distribution with b = 1 + c and a = 1 + (v − c).
+3. A perfect seller has p = 0. The score is the root mean square distance of p from 0:
+
+> score = √(mean² + variance) = √( b(b + 1) ÷ ((a + b)(a + b + 1)) )
+
+The mean carries the complaint rate, and the variance of the beta distribution carries how little is known. The variance shrinks as volume grows, so the two combine smoothly, and no confidence level has to be chosen.
+
+**With the same complaints, more volume always gives a lower score.** The complaints fix b, and volume only raises a, which appears only below the line. The [tests](../../../packages/protocol/test/protocol.test.ts) check this too. Where two scores are too close for the computer's arithmetic to tell apart, the larger volume still ranks first.
+
+| Sales | Complaints, by amount | Plain rate | Score |
 | --- | --- | --- | --- |
-| Any | Some | The rate. Equal rates are ordered by volume | By rate |
-| None | None | "No counted sales" | After every profile with a rate or a complaint, in both directions |
-| Some | None | "No counted sales" | Worst |
+| None | None | | 57.7% |
+| $100 | None | 0% | 40.8% |
+| $10,000 | None | 0% | 1.4% |
+| $100,000 | None | 0% | 0.14% |
+| $10,000 | $100 | 1% | 2.4% |
+| $100,000 | $1,000 | 1% | 1.2% |
+| $1,000,000 | $10,000 | 1% | 1.0% |
+| $1,000,000 | $100,000 | 10% | 10.0% |
+| None | $1,000 | | 99.2% |
 
-- **Amounts, not numbers**: the fee is a share of the amount. If payments were counted, thousands of one-cent sales would improve the score for almost nothing.
-- **Not paying never helps**: complaints count without any action by the seller, and without volume they rank worst.
-- A seller may count only some of their sales. That makes the rate look worse, and it can exceed 100%.
+- **No record**: the same formula gives 57.7%, without a special rule. A new profile therefore ranks behind sellers with a good record and ahead of those with a very bad one.
+- **Not paying never helps**: complaints count without any action by the seller, and without volume they push the score from 57.7% towards 100%.
+- **Complaints above the volume**: a seller may count only some sales, so c can exceed v. Then a = 1 ÷ (1 + c − v), which continues the formula without a jump and keeps the rule about volume.
+
+Nothing of this is on-chain. The page works it out from the totals, and shows the plain rate and the amounts beside it. The code is in [`score.ts`](../../../packages/protocol/src/score.ts). It rests on two assumptions:
+
+| Assumption | Value | Effect |
+| --- | --- | --- |
+| Starting point | Every rate equally likely | Decides the score of sellers with little volume, and fades as volume grows |
+| One observation | $100 or €100, a first guess | A higher value is stricter on small sellers |
+
+The attestor refuses to start with a currency that has no unit.
+
+**Rounding.** Amounts are rounded to one digit for privacy, which moves a payment by a third at most. Complaints and sales are rounded in the same way, so neither side is favored on average. In a simulation with sales from $10 to $10,000 and a complaint about one in 50, but at least one, 90% of the scores from rounded amounts were within 14% of the exact score for 10 and 100 sales, and within 5% for 1,000. So 2.0% could show as 2.3%. The extreme case needs complaints and other sales just on opposite sides of a rounding step, such as all at $150 and $149. It can nearly double or halve a score.
 
 ### Paying for volume
 
 1. The seller names all of their sales so far, by transaction ID, and the email that was paid.
-2. The attestor checks that the email received each one, reports those that nobody has reported, and signs one total for each currency. It adds up amounts rounded to one digit, as reviews do. Otherwise a rate could be wrong even if every sale had a complaint.
+2. The attestor checks that the email received each one, reports those that nobody has reported, and signs one total for each currency. It adds up amounts rounded to one digit, as reviews do. Otherwise a rate would be off even if every sale had a complaint.
 3. The profile that holds the email sends the total with the fee. The contract charges only for what is new, and refuses a total that is not higher than the last one. So no sale counts twice.
 4. The contract sends the fee to an address that nobody can spend from.
 
@@ -76,11 +110,11 @@ If volume stayed behind too, one fee could improve every profile that an email p
 
 | Attack | Cost |
 | --- | --- |
-| Invented sales to lower the rate | The fee, plus what the payment provider keeps. Halving a rate takes as much fake volume as there is real volume |
+| Invented sales to improve the score | The fee, plus what the payment provider keeps. Each halving takes about as much fake volume as all volume before it, so it gets more expensive every time. A new seller gains the most: $10,000 of fake sales bring the score from 57.7% to 1.4%, for a fee of $500 at 5% |
 | Invented complaints about a competitor | The full price of each purchase, paid to the competitor. Each counts only for its own amount |
 | Many small payments instead of a large one | No gain, because only amounts count |
 | Filing a mild complaint about your own sale, to use up its one review | No gain, because every complaint about the same payment weighs the same. The seller also has to hold the email that paid |
-| Reviewing yourself, with two profiles or by claiming an email at the right moment | Each review is a complaint that raises the seller's own rate, so there is nothing to gain. They stay in the totals |
+| Reviewing yourself, with two profiles or by claiming an email at the right moment | Each review is a complaint that raises the seller's own score, so there is nothing to gain. They stay in the totals |
 
 Leaving out reviews by the current owner would need totals for every author, and would let a claim change a score. Anyone can still find these reviews from the public records.
 
@@ -120,12 +154,20 @@ Reth, one of the common node programs, [allows 50 million gas for a read by defa
 - **Keep a sorted list on-chain**: the cost grows as scores change.
 - **Work out an owner's totals when reading**: saves gas, but one profile with very many emails could make the list unreadable for everyone.
 - **A fee on each review**: discourages honest complaints, and [ADR 0006](0006-privacy-and-anonymity.md) already rejects it.
-- **Hide the rate of sellers without volume, without ranking them**: a badly reviewed seller would then avoid the bottom of the list by not paying.
+- **Distance from a perfect record, counted in standard deviations**: the first idea, but it ranks backwards. A large seller is more certainly imperfect, so 1,000 observations with 1% complaints end up 3.3 standard deviations from perfect, and a single clean one only 1.4. The score keeps the distance and the beta variance, and adds the variance instead of dividing by it.
+- **An upper limit for the true rate**, such as a Wilson score interval or a quantile: needs a confidence level, and nothing in the problem says which one.
+- **Mean plus a number of standard deviations**: needs that number. It can also exceed 100%, and with 3 standard deviations more volume can raise the score.
+- **The mean alone**: simpler, but leaves out the variance, so it is milder on sellers with little volume.
+- **Number of complaints divided by number of sales**: thousands of one-cent sales would improve a score for almost nothing, and a complaint about $10 would hurt as much as one about $10,000.
+- **Plain complaint rate**: a seller with one small clean sale would rank above a large one with 0.1%.
+- **No score without volume**: a badly reviewed seller could avoid the bottom of the list by not paying.
 
 ## Threats and limits
 
-- **Small samples**: a seller with one counted $10 sale and no complaint has a rate of 0%. They rank below larger sellers with 0%, but above a large one with 0.1%. The ranking formula still has to adjust for this.
-- **Old and new**: totals cover all time, so a seller who gets worse keeps a good rate for a while.
+- **Large payments**: one sale of $10,000 counts like 100 sales of $100, although it says less about a seller. Correcting this needs the sum of squared amounts as another total.
+- **Starting over**: a seller who scores worse than 57.7% gains by opening a new profile. Reviews of an email or business stay with it, so this also takes a new email or business.
+- **Small honest sellers**: they score worse than large ones with the same rate until they have more sales. The page shows the plain rate beside the score for that reason.
+- **Old and new**: totals cover all time, so a seller who gets worse keeps a good score for a while.
 - **Trust**: the attestor says which sales happened and what the fee is worth in the chain's own currency. A false statement could count volume that never existed, or make the fee tiny.
 - **Privacy**: a rise in the published total shows the rounded amount of the new sales. With a single new sale, that is its rounded amount, though not who paid. The attestor sets no minimum yet. [ADR 0006](0006-privacy-and-anonymity.md) wants one, and quarterly totals.
 - **Sales still open to review**: a sale can count before its review period ends, so the newest volume has had less time to collect complaints.
@@ -138,4 +180,4 @@ Reth, one of the common node programs, [allows 50 million gas for a read by defa
 
 - The contract has to be deployed again. On localnet this happens on every start.
 - `reviewedVolume` is gone. The index holds the same amounts.
-- Sellers without complaints have a reason to pay: it is the only way to show a rate of 0%.
+- Sellers without complaints have a reason to pay: it is the only way to get below 57.7%.

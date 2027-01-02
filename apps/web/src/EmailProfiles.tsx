@@ -173,7 +173,7 @@ export function EmailProfiles({ client, wallet, onChanged, busy, setBusy }: Prop
               busy={busy}
               run={run}
               onQuote={(transactionIds) => client.quoteVolume(found.email, transactionIds)}
-              onPay={(quote) => run(() => client.payForVolume(wallet.address, quote), 'These sales now count towards your complaint rate.', reload)}
+              onPay={(quote) => run(() => client.payForVolume(wallet.address, quote), 'These sales now count towards your score.', reload)}
             />
           )}
           {wallet.handle ? (

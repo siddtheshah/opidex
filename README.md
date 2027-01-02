@@ -61,11 +61,11 @@ The chain stores a keyed hash instead of the email. It shows which registered pr
 
 On localnet, a small mail server plays the part of the mail providers. Try `alex@example.com` with the mailbox password `mock-alex`. The signatures and proofs are real. To claim a profile with a message from a real Gmail account, see [Test with a real mailbox](INSTALL.md#test-with-a-real-mailbox). Other real providers do not work yet. See [ADR 0010](contracts/opidex/adrs/0010-email-proofs.md).
 
-## Search and complaint rate
+## Search and score
 
 The contract keeps a list of every reviewed profile with its totals, and the page reads it directly, without a server. Readers search by name, filter and sort.
 
-Profiles are ranked by **complaint rate**: the amount of payments with a complaint, compared with the seller's counted sales. Sales count only once the seller has paid a fee on them, and the fee is burned, so inventing sales costs real money. Complaints always count. A seller with complaints and no counted sales ranks worst. See [ADR 0015](contracts/opidex/adrs/0015-profile-index-and-complaint-rate.md) for the design and its limits.
+Profiles are ranked by a **score**, where lower is better. It combines the complaint rate with the sales volume behind it. Every complaint counts by the amount of its payment, not as one complaint. With the same complaints, more volume always gives a lower score. A seller with a large volume scores close to their plain complaint rate, and a profile without any record scores 57.7%. Sales count only once the seller has paid a fee on them, and the fee is burned, so inventing sales costs real money. Complaints always count. Without counted sales, they push the score towards 100%, the worst. See [ADR 0015](contracts/opidex/adrs/0015-profile-index-and-score.md) for the formula and its limits.
 
 ## Transaction reports
 

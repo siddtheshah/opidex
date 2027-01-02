@@ -24,7 +24,7 @@ export function VolumeForm({ busy, run, onQuote, onPay }: Props) {
     <form onSubmit={ask} aria-label="Count your sales">
       <h4>Count your sales</h4>
       <p className="muted">
-        Your complaint rate compares complaints with the sales you have paid a fee to count. The fee is burned, so nobody
+        Your score compares complaints with the sales you have paid a fee to count, and improves with more of them. The fee is burned, so nobody
         earns it. The total becomes public and permanent, but not your customers or transaction IDs.
       </p>
       <label>

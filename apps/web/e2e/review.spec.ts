@@ -37,7 +37,7 @@ test('register, then submit a review with a mocked transaction ID', async ({ pag
   const review = page.getByRole('article')
   await expect(review).toContainText('Never arrived')
   await expect(review).toContainText(/@casey · paid about \$1,000 in the week of \w{3} \d{1,2}, \d{4} · Mocked payment/)
-  await expect(page.getByText('Unofficial profile · 1 complaint · about $1,000 in complaints (mocked), no counted sales')).toBeVisible()
+  await expect(page.getByText('Unofficial profile · 1 complaint · score 99.2% (mocked): about $1,000 in complaints, no counted sales')).toBeVisible()
 
   await submit('pi_mock_northwind_001')
   await expect(page.getByRole('alert')).toHaveText('This transaction already has a review')
@@ -48,11 +48,11 @@ test('register, then submit a review with a mocked transaction ID', async ({ pag
   const listed = page.getByRole('region', { name: 'Search profiles' }).getByRole('listitem')
   // Other tests share this localnet and leave registered profiles behind.
   await page.getByRole('combobox', { name: 'Kind' }).selectOption('Businesses')
-  const northwind = 'Northwind Movers1 complaint · about $1,000 in complaints (mocked), no counted sales'
-  const brightline = 'Brightline Contracting0 complaints · no counted sales'
-  await expect(listed).toHaveText([northwind, brightline])
-  await page.getByLabel('Sort by').selectOption('Fewest complaints')
+  const northwind = 'Northwind Movers1 complaint · score 99.2% (mocked): about $1,000 in complaints, no counted sales'
+  const brightline = 'Brightline Contracting0 complaints · score 57.7%: no counted sales'
   await expect(listed).toHaveText([brightline, northwind])
+  await page.getByLabel('Sort by').selectOption('Worst score')
+  await expect(listed).toHaveText([northwind, brightline])
   await page.getByRole('combobox', { name: 'Complaints', exact: true }).selectOption('None')
   await expect(listed).toHaveText([/Brightline Contracting/])
   await page.getByRole('combobox', { name: 'Complaints', exact: true }).selectOption('Any number')

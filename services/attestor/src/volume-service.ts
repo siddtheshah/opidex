@@ -4,6 +4,7 @@ import {
   attestationTypes,
   decodeCurrency,
   roundAmount,
+  SCORE_UNITS,
   type SignedVolumeJson,
   type VolumeStatement,
 } from '@opidex/protocol'
@@ -36,6 +37,10 @@ export class VolumeService {
     this.#domain = attestationDomain(chainId, contract)
     this.#reports = reports
     this.#weiPerUnit = new Map(Object.entries(weiPerUnit))
+    // Otherwise sellers could pay for sales that the page cannot score.
+    for (const currency of this.#weiPerUnit.keys()) {
+      if (!Object.hasOwn(SCORE_UNITS, currency)) throw new Error(`The score has no unit for sales in ${currency}`)
+    }
   }
 
   /**
