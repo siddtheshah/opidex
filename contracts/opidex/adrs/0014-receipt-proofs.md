@@ -41,7 +41,7 @@ Every line is found by its number from the start of the body, and the fixed line
 
 - **Name**: a name with line breaks could fill in a whole receipt for another seller. So the name also has to match the subject, `Your Acme receipt`, where a line break cannot stand.
 - **Statement descriptor**: [Stripe allows 22 characters](https://docs.stripe.com/get-started/account/statement-descriptors), too few to imitate the lines that follow.
-- **Invoice number**: it cannot contain a space, and the link with the merchant ID starts with one.
+- **Invoice number**: only the first link on its line counts. A seller who could write a whole link into the number would name another merchant, but Stripe [allows 26 characters](https://docs.stripe.com/api/invoices/update) and the fixed part of the link has 49.
 
 ### Several proofs merged into one
 
@@ -78,7 +78,7 @@ Hashing alone, with an earlier version that merged all five parts at once, took 
 - **Whose merchant ID**: it comes from the link to the invoice. Only one receipt has been seen, so it is not confirmed that the ID belongs to the seller and not to Link.
 - **Currency**: the receipt says only "$". The commitment holds the number as written, so nobody may call it US dollars yet.
 - **Layout**: only English receipts for a live payment in "$" are accepted. If Link changes one line, new receipts need a new circuit.
-- **Seller names**: names with letters outside ASCII are refused, because the subject encodes them differently. So are names over 186 characters. A seller could choose such a name to avoid complaints, so this has to be solved before launch.
+- **Seller names**: names with letters outside ASCII, with `=` or with double spaces are refused, because the subject writes them differently. So are names over 186 characters. A seller could choose such a name to avoid complaints, so this has to be solved before launch.
 - **Other emails from Link**: refunds and reminders are expected to have other lines. None has been examined.
 - **Refunds**: a receipt does not show a later refund.
 - **Receipts from `stripe.com`** are not supported. The project owner decided that Link receipts are enough for now. Every `stripe.com` key found in DNS has 1,024 bits, which these circuits refuse.
@@ -87,7 +87,7 @@ Hashing alone, with an earlier version that merged all five parts at once, took 
 ## Blockers
 
 1. A second Link receipt from another seller, a refund and a receipt in another currency.
-2. Seller names outside ASCII.
+2. Seller names that the subject writes differently.
 3. The contract and attestor: a verifier, and a report that opens the commitment.
 4. One payment must count once. The receipt number and merchant ID are easy to guess, so the public mark of a used payment needs a secret, as in [ADR 0011](0011-reporting-on-localnet.md).
 5. Proving in a browser, with the memory and download that it needs.

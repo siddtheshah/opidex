@@ -97,7 +97,7 @@ test('the circuit refuses text that is not a receipt for a live payment', async 
   for (const invoice of ['', 'A B', 'x'.repeat(41)]) {
     await refuses(withBody(receiptBody({ invoice })), /invoice link/, invoice)
   }
-  // Of two links, only the first can be used.
+  // Of two links, only the first can be used. Stripe's limit for invoice numbers keeps a seller from adding one.
   const twoLinks = receiptBody({ invoice: 'A (Download) (https://pay.stripe.com/invoice/acct_Victim/live_x' })
   await refuses(withBody(twoLinks), /Wrong payment details/)
   for (const [from, to] of [

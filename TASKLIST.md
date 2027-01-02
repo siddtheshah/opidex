@@ -98,7 +98,7 @@ The biggest unknown is whether a Stripe receipt proves the merchant, amount and 
 - [x] [Completed: Claude-Receipts] Prototype checking receipts in a zero-knowledge proof. It covers the whole receipt, for payments sold through Link. See [ADR 0014](contracts/opidex/adrs/0014-receipt-proofs.md).
 - [ ] Connect receipt proofs to reports: generate the Solidity verifier, check the proof in the contract, and let the attestor open the commitment.
 - [ ] Make receipt proofs in the web app, with progress and the 67 MB of public points.
-- [ ] Accept receipts from sellers whose names have letters outside ASCII. The subject encodes them differently.
+- [ ] Accept receipts from sellers whose names have letters outside ASCII, `=` or double spaces. The subject writes them differently.
 - [ ] Find out which currency "$" means on a receipt.
 - [ ] Leave payments between two emails of one profile out of volume and scores. The contract shows which emails one profile holds, see [ADR 0012](contracts/opidex/adrs/0012-profiles-with-several-emails.md).
 - [ ] Add on-chain payments as a source. Label them separately from card payments.
